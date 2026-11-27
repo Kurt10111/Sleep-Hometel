@@ -33,27 +33,39 @@ export default function Inquiries() {
         <ErrorAlert error={error} />
         {loading && !data ? <Loading /> : data?.length === 0 ? <Empty title="No inquiries">New guest requests will show up here.</Empty> : (
           <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>Received</th><th>Guest</th><th>Room requested</th><th>Dates</th><th>Status</th><th /></tr></thead>
+            <table className="table" style={{ minWidth: 960 }}>
+              <colgroup>
+                <col style={{ width: 120 }} /><col /><col style={{ width: 190 }} /><col style={{ width: 190 }} />
+                <col style={{ width: 70 }} /><col style={{ width: 130 }} /><col style={{ width: 290 }} />
+              </colgroup>
+              <thead>
+                <tr><th>Received</th><th>Guest</th><th>Room</th><th>Dates</th><th className="right">Pax</th><th>Status</th><th className="right">Actions</th></tr>
+              </thead>
               <tbody>
                 {data?.map((i) => (
                   <tr key={i.id}>
-                    <td className="small">{fmtDate(i.created_at)}</td>
-                    <td>{i.kind === 'question' && <Badge tone="gray">Question</Badge>} <b>{i.guest_name}</b><div className="small muted">{[i.guest_phone, i.guest_email].filter(Boolean).join(' · ')}</div>
-                      {i.notes && <div className="small" style={{ marginTop: 4, whiteSpace: 'pre-line' }}>{i.notes}</div>}</td>
-                    <td>{i.room_code ? `${i.room_code} · ${i.room_name}` : <span className="muted">Any room</span>}
-                      {i.room_available === false && <div><Badge tone="red">Room now taken</Badge></div>}
-                      {i.room_available === true && <div><Badge tone="green">Still free</Badge></div>}</td>
-                    <td>{i.check_in ? <>{fmtShort(i.check_in)} → {fmtDate(i.check_out)}</> : <span className="muted">No date</span>}<div className="small muted">{i.guests_count} guest{i.guests_count > 1 ? 's' : ''}</div></td>
-                    <td><Badge tone={TONE[i.status]}>{i.status}</Badge>{i.booking_reference && <div className="small muted">{i.booking_reference}</div>}</td>
-                    <td className="right" style={{ whiteSpace: 'nowrap' }}>
-                      {['new', 'contacted'].includes(i.status) && (
-                        <div className="row" style={{ justifyContent: 'flex-end' }}>
-                          {i.status === 'new' && <button className="btn btn-ghost btn-sm" onClick={() => mark(i, 'contacted')}>Contacted</button>}
+                    <td className="date">{fmtDate(i.created_at)}</td>
+                    <td>
+                      <span className="cell-main">{i.guest_name}</span> {i.kind === 'question' && <Badge tone="gray">Question</Badge>}
+                      <span className="cell-sub">{[i.guest_phone, i.guest_email].filter(Boolean).join(' · ') || 'No contact given'}</span>
+                      {i.notes && <Notes text={i.notes} />}
+                    </td>
+                    <td>
+                      {i.room_code ? <><span className="cell-main">{i.room_code}</span><span className="cell-sub">{i.room_name}</span></> : <span className="muted">Any room</span>}
+                      {i.room_available === false && <div style={{ marginTop: 6 }}><Badge tone="red">Room now taken</Badge></div>}
+                      {i.room_available === true && <div style={{ marginTop: 6 }}><Badge tone="green">Still free</Badge></div>}
+                    </td>
+                    <td className="date">{i.check_in ? <>{fmtShort(i.check_in)} → {fmtDate(i.check_out)}</> : <span className="muted">No date</span>}</td>
+                    <td className="right num">{i.guests_count}</td>
+                    <td><Badge tone={TONE[i.status]}>{i.status}</Badge>{i.booking_reference && <span className="cell-sub">{i.booking_reference}</span>}</td>
+                    <td>
+                      {['new', 'contacted'].includes(i.status) ? (
+                        <div className="actions">
+                          {i.status === 'new' && <button className="btn btn-secondary btn-sm" onClick={() => mark(i, 'contacted')}>Contacted</button>}
                           <button className="btn btn-ghost btn-sm" onClick={() => mark(i, 'declined')}>Decline</button>
-                          {i.check_in && <button className="btn btn-primary btn-sm" onClick={() => setConverting(i)}>Convert to booking</button>}
+                          {i.check_in && <button className="btn btn-primary btn-sm" onClick={() => setConverting(i)}>Book</button>}
                         </div>
-                      )}
+                      ) : <div className="actions muted small">—</div>}
                     </td>
                   </tr>
                 ))}
@@ -64,6 +76,18 @@ export default function Inquiries() {
       </div>
       {converting && <ConvertModal inquiry={converting} onClose={() => setConverting(null)} onDone={() => { setConverting(null); reload(); }} />}
     </>
+  );
+}
+
+/** Guest note, one line until expanded. */
+function Notes({ text }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 70 || text.includes('\n');
+  return (
+    <div style={{ marginTop: 6, fontSize: 13, color: 'var(--text-2)' }}>
+      <span className={open ? '' : 'clamp-1'} style={{ whiteSpace: open ? 'pre-line' : undefined }}>{text}</span>
+      {long && <button type="button" className="link-btn" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? 'Less' : 'More'}</button>}
+    </div>
   );
 }
 

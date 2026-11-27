@@ -147,18 +147,31 @@ textarea.input { height: auto; min-height: 80px; padding: 10px 12px; resize: ver
 .badge-ink { background: var(--ink-800); color: #fff; }
 
 /* ---------- Tables ---------- */
-.table-wrap { overflow-x: auto; }
-table.table { width: 100%; border-collapse: collapse; }
+/* Roomy, scannable tables: tall rows, generous padding, one-line dates and money. */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table.table { width: 100%; border-collapse: separate; border-spacing: 0; }
 .table th {
   text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase;
-  letter-spacing: .04em; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface);
+  letter-spacing: .05em; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--purple-50);
   white-space: nowrap;
 }
-.table td { padding: 12px 16px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.table td { padding: 14px 16px; height: 52px; border-bottom: 1px solid var(--border); vertical-align: middle; font-size: 14px; line-height: 1.45; background: var(--card); }
+.table tbody tr { transition: background-color .15s; }
 .table tbody tr:hover td { background: var(--purple-50); }
 .table tbody tr:last-child td { border-bottom: none; }
 .table .right { text-align: right; }
+.table .num, .table .nowrap, .table .date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.table .cell-sub { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); }
+.table .cell-main { font-weight: 600; color: var(--ink-900); }
+.table tfoot td { background: var(--purple-50); font-weight: 700; color: var(--ink-900); border-top: 2px solid var(--border-strong); border-bottom: none; white-space: nowrap; }
+.table .sticky-col { position: sticky; left: 0; z-index: 1; box-shadow: 1px 0 0 var(--border); }
+.table th.sticky-col { z-index: 2; }
+.table .actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; white-space: nowrap; }
+.table .clamp-1 { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .table-click tbody tr { cursor: pointer; }
+.link-btn { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--purple-600); cursor: pointer; font-weight: 600; }
+.link-btn:hover { text-decoration: underline; }
+.text-red { color: var(--red); font-weight: 600; }
 
 /* ---------- Toolbar ---------- */
 .toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
@@ -283,11 +296,11 @@ table.table { width: 100%; border-collapse: collapse; }
 /* ---------- Availability timeline ---------- */
 .timeline { overflow-x: auto; }
 .tl-grid { display: grid; min-width: max-content; }
-.tl-head { position: sticky; top: 0; background: var(--surface); font-size: 11px; color: var(--muted); text-align: center; padding: 6px 0; border-bottom: 1px solid var(--border); border-left: 1px solid var(--border); }
+.tl-head { position: sticky; top: 0; background: var(--surface); font-size: 11px; color: var(--muted); text-align: center; padding: 8px 0; border-bottom: 1px solid var(--border); border-left: 1px solid var(--border); }
 .tl-head.weekend { background: #eef1fa; }
 .tl-head.today { color: var(--purple-700); font-weight: 700; background: var(--purple-100); }
 .tl-head b { display: block; font-size: 13px; color: var(--text); }
-.tl-room { position: sticky; left: 0; background: var(--white); z-index: 2; padding: 10px 12px; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); font-weight: 600; white-space: nowrap; }
+.tl-room { position: sticky; left: 0; background: var(--white); z-index: 2; padding: 12px 14px; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); font-weight: 600; white-space: nowrap; }
 .tl-room small { display: block; font-weight: 400; color: var(--muted); }
 .tl-row { position: relative; border-bottom: 1px solid var(--border); }
 .tl-cell { border-left: 1px solid var(--border); height: 100%; }

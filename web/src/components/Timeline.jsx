@@ -1,7 +1,7 @@
 import { addDays, daysBetween, todayStr } from '../format';
 
-const DAY_W = 56;
-const ROW_H = 52;
+const DAY_W = 60;
+const ROW_H = 60;
 const DOW = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
 /**
@@ -21,7 +21,7 @@ export default function Timeline({ data, onCellClick, onBookingClick }) {
 
   return (
     <div className="timeline">
-      <div className="tl-grid" style={{ gridTemplateColumns: `var(--tl-room, 170px) repeat(${days}, ${DAY_W}px)` }}>
+      <div className="tl-grid" style={{ gridTemplateColumns: `var(--tl-room, 180px) repeat(${days}, ${DAY_W}px)` }}>
         <div className="tl-head" style={{ position: 'sticky', left: 0, zIndex: 3, textAlign: 'left', paddingLeft: 12 }}>Room</div>
         {dates.map((d) => {
           const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
