@@ -5,8 +5,11 @@ const { ah, parse, ApiError } = require('../utils/http');
 const { authenticate, requirePermission, can } = require('../middleware/auth');
 const { audit } = require('../services/audit');
 const svc = require('../services/bookingService');
-const { toSqlDateTime } = require('../utils/dates');
+const d = require('../utils/dates');
 const { capacityOf, getFees, quote } = require('../services/pricing');
+const { sanitizeCommissionInput, hideCommission } = require('../services/commission');
+
+const { toSqlDateTime } = d;
 
 router.use(authenticate);
 
@@ -30,6 +33,8 @@ const bookingSchema = z.object({
   status: z.enum(['pending', 'confirmed']).optional(),
   source: z.enum(['walk_in', 'agent', 'inquiry', 'phone', 'online', 'other']).optional(),
   agent_id: z.coerce.number().int().positive().optional().nullable(),
+  agent_name: z.string().trim().max(80).optional().nullable(),
+  agent_fee: z.coerce.number().min(0).max(9999999).optional().nullable(),
   rate_per_night: z.coerce.number().positive().optional(),
   total_amount: z.coerce.number().min(0).optional(),
   amount_paid: z.coerce.number().min(0).optional(),
@@ -52,7 +57,7 @@ async function loadScoped(req) {
 
 /** GET /api/bookings?status=&room_id=&from=&to=&q=&agent_id=&page=&limit= */
 router.get('/', requirePermission('bookings.view_all', 'bookings.view_own'), ah(async (req, res) => {
-  const { status, room_id, from, to, q, agent_id } = req.query;
+  const { status, room_id, from, to, q, agent_id, month } = req.query;
   const page = Math.max(Number(req.query.page) || 1, 1);
   const limit = Math.min(Math.max(Number(req.query.limit) || 25, 1), 200);
   const where = [];
@@ -63,24 +68,61 @@ router.get('/', requirePermission('bookings.view_all', 'bookings.view_own'), ah(
   if (agent_id) { where.push('b.agent_id = ?'); params.push(agent_id); }
   if (from) { where.push('b.check_out > ?'); params.push(`${from} 00:00:00`); }
   if (to) { where.push('b.check_in < ?'); params.push(`${to} 23:59:59`); }
+  if (/^\d{4}-\d{2}$/.test(month || '')) {
+    const start = `${month}-01`;
+    where.push('b.check_in >= ? AND b.check_in < ?');
+    params.push(start, d.addMonths(start, 1));
+  }
   if (q) {
     where.push('(b.guest_name LIKE ? OR b.reference LIKE ? OR b.guest_email LIKE ? OR b.guest_phone LIKE ?)');
     params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM bookings b ${whereSql}`, params);
+  // Downpayment and walk-in (paid at the hotel, net of refunds) per booking, like the sheet's columns
+  const money = `(SELECT booking_id,
+                         SUM(CASE WHEN kind = 'down_payment' THEN amount ELSE 0 END) AS downpayment,
+                         SUM(CASE WHEN kind <> 'down_payment' THEN amount ELSE 0 END) AS walkin
+                    FROM payments GROUP BY booking_id)`;
+  const own = isOwnOnly(req.user);
+  const feeSum = own ? 'CASE WHEN b.agent_id = ? THEN b.agent_fee END' : 'b.agent_fee';
+  const [[agg]] = await pool.query(
+    `SELECT COUNT(*) AS total, COALESCE(SUM(b.total_amount),0) AS total_amount,
+            COALESCE(SUM(pm.downpayment),0) AS downpayment, COALESCE(SUM(pm.walkin),0) AS walkin,
+            COALESCE(SUM(b.total_amount - b.amount_paid),0) AS balance,
+            COALESCE(SUM(${feeSum}),0) AS agent_fee
+       FROM bookings b LEFT JOIN ${money} pm ON pm.booking_id = b.id ${whereSql}`,
+    own ? [req.user.id, ...params] : params,
+  );
   const [rows] = await pool.query(
-    `SELECT b.*, r.code AS room_code, r.name AS room_name, bu.full_name AS booked_by_name, ag.full_name AS agent_name
+    `SELECT b.*, r.code AS room_code, r.name AS room_name, bu.full_name AS booked_by_name,
+            COALESCE(ag.full_name, b.agent_name) AS agent_name,
+            COALESCE(pm.downpayment,0) AS downpayment, COALESCE(pm.walkin,0) AS walkin,
+            (b.total_amount - b.amount_paid) AS balance,
+            (SELECT p.method FROM payments p WHERE p.booking_id = b.id ORDER BY p.paid_at DESC, p.id DESC LIMIT 1) AS payment_mode
        FROM bookings b
        JOIN rooms r ON r.id = b.room_id
        LEFT JOIN users bu ON bu.id = b.booked_by_user_id
        LEFT JOIN users ag ON ag.id = b.agent_id
+       LEFT JOIN ${money} pm ON pm.booking_id = b.id
       ${whereSql}
       ORDER BY b.check_in DESC
       LIMIT ? OFFSET ?`,
     [...params, limit, (page - 1) * limit],
   );
-  res.json({ data: rows, page, limit, total });
+  const { total, ...totals } = agg;
+  res.json({ data: rows.map((b) => hideCommission(req.user, b)), page, limit, total, totals });
+}));
+
+/** GET /api/bookings/agent-names: suggestions for the agent box (typed labels + agent logins) */
+router.get('/agent-names', requirePermission('bookings.create'), ah(async (_req, res) => {
+  const [rows] = await pool.query(
+    `SELECT name FROM (
+        SELECT DISTINCT agent_name AS name FROM bookings WHERE agent_name IS NOT NULL AND agent_name <> ''
+        UNION
+        SELECT u.full_name FROM users u JOIN roles r ON r.id = u.role_id WHERE r.name = 'agent' AND u.is_active = 1
+      ) x ORDER BY name LIMIT 50`,
+  );
+  res.json(rows.map((r) => r.name));
 }));
 
 /** GET /api/bookings/check-availability?room_id=&check_in=&check_out=&exclude_id= */
@@ -110,14 +152,15 @@ router.get('/:id', requirePermission('bookings.view_all', 'bookings.view_own'), 
       WHERE p.booking_id = ? ORDER BY p.paid_at`,
     [b.id],
   );
-  res.json({ ...b, payments });
+  res.json(hideCommission(req.user, { ...b, payments }));
 }));
 
 router.post('/', requirePermission('bookings.create'), ah(async (req, res) => {
-  const data = parse(bookingSchema, req.body);
+  const data = sanitizeCommissionInput(req.user, parse(bookingSchema, req.body));
   if (req.user.role === 'agent') {
     // Agents always book for themselves, at list price, and their bookings await admin approval.
     Object.assign(data, { agent_id: req.user.id, source: 'agent', status: 'pending' });
+    delete data.agent_name;
     delete data.rate_per_night;
     delete data.total_amount;
   } else if (!can(req.user, 'bookings.approve')) {
@@ -127,20 +170,21 @@ router.post('/', requirePermission('bookings.create'), ah(async (req, res) => {
   if (data.agent_id) data.source = data.source || 'agent';
   const booking = await svc.createBooking(data, req.user);
   audit(req, 'booking.create', 'booking', booking.id, { reference: booking.reference, room: booking.room_code });
-  res.status(201).json(booking);
+  res.status(201).json(hideCommission(req.user, booking));
 }));
 
 router.patch('/:id', requirePermission('bookings.update', 'bookings.update_own'), ah(async (req, res) => {
   const current = await loadScoped(req);
-  const patch = parse(bookingSchema.omit({ status: true, amount_paid: true, payment_method: true, payment_reference: true }).partial(), req.body);
+  const patch = sanitizeCommissionInput(req.user,
+    parse(bookingSchema.omit({ status: true, amount_paid: true, payment_method: true, payment_reference: true }).partial(), req.body));
   if (!can(req.user, 'bookings.update')) {
     if (current.status !== 'pending') throw ApiError.forbidden('Only pending bookings can be edited by agents. Ask an admin.');
-    delete patch.agent_id; delete patch.source; delete patch.rate_per_night; delete patch.total_amount;
+    delete patch.agent_id; delete patch.agent_name; delete patch.source; delete patch.rate_per_night; delete patch.total_amount;
   }
   if (!can(req.user, 'bookings.approve')) { delete patch.rate_per_night; delete patch.total_amount; }
   const booking = await svc.updateBooking(current.id, patch, req.user);
   audit(req, 'booking.update', 'booking', booking.id, patch);
-  res.json(booking);
+  res.json(hideCommission(req.user, booking));
 }));
 
 /** POST /api/bookings/:id/status { status } */
@@ -157,7 +201,7 @@ router.post('/:id/status', requirePermission('bookings.approve', 'bookings.cance
   if (!allowed) throw ApiError.forbidden('You cannot set this status.');
   const updated = await svc.changeStatus(b.id, status, u);
   audit(req, `booking.${status}`, 'booking', b.id, { from: b.status, to: status });
-  res.json(updated);
+  res.json(hideCommission(u, updated));
 }));
 
 router.post('/:id/payments', requirePermission('payments.record'), ah(async (req, res) => {
@@ -173,7 +217,15 @@ router.post('/:id/payments', requirePermission('payments.record'), ah(async (req
   const b = await loadScoped(req);
   const updated = await svc.recordPayment(b.id, body, req.user);
   audit(req, 'booking.payment', 'booking', b.id, body);
-  res.status(201).json(updated);
+  res.status(201).json(hideCommission(req.user, updated));
+}));
+
+/** POST /api/bookings/:id/commission-release { released }: owner marks the agent commission paid */
+router.post('/:id/commission-release', requirePermission('commissions.manage'), ah(async (req, res) => {
+  const { released } = parse(z.object({ released: z.boolean() }), req.body);
+  const updated = await svc.setCommissionReleased(Number(req.params.id), released);
+  audit(req, released ? 'commission.release' : 'commission.unrelease', 'booking', updated.id, { agent_fee: updated.agent_fee });
+  res.json(updated);
 }));
 
 module.exports = router;

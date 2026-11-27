@@ -124,18 +124,21 @@ async function createBooking(data, actor, opts = {}) {
     const paid = data.amount_paid || 0;
     if (paid > total) throw ApiError.unprocessable('Amount paid cannot exceed the booking total.');
 
+    await resolveAgent(conn, data);
+
     let insertId;
     for (let attempt = 0; attempt < 5 && !insertId; attempt++) {
       try {
         const [r] = await conn.query(
           `INSERT INTO bookings (reference, room_id, guest_name, guest_email, guest_phone, guests_count,
               check_in, check_out, stay_type, nights, extra_bedding, pets, discount, rate_per_night, total_amount, amount_paid, payment_status,
-              status, source, booked_by_user_id, agent_id, inquiry_id, notes)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+              status, source, booked_by_user_id, agent_id, agent_name, agent_fee, inquiry_id, notes)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           [
             makeReference(), room.id, data.guest_name, data.guest_email || null, data.guest_phone || null, data.guests_count,
             data.check_in, data.check_out, q.stay_type, nights, q.extra_bedding, q.pets, q.discount, rate, total, paid, paymentStatus(total, paid),
-            status, data.source || 'walk_in', actor.id || null, data.agent_id || null, data.inquiry_id || null, data.notes || null,
+            status, data.source || 'walk_in', actor.id || null, data.agent_id || null, data.agent_name || null, data.agent_fee ?? null,
+            data.inquiry_id || null, data.notes || null,
           ],
         );
         insertId = r.insertId;
@@ -164,6 +167,7 @@ async function updateBooking(id, patch, actor) {
     if (['checked_out', 'cancelled', 'no_show'].includes(current.status)) {
       throw ApiError.conflict(`A ${current.status.replace('_', ' ')} booking can no longer be edited.`);
     }
+    if ('agent_name' in patch) await resolveAgent(conn, patch);
     const next = { ...current, ...patch };
     if (next.check_out <= next.check_in) throw ApiError.unprocessable('Check-out must be after check-in.');
     const room = await lockRoom(conn, next.room_id);
@@ -195,12 +199,13 @@ async function updateBooking(id, patch, actor) {
 
     await conn.query(
       `UPDATE bookings SET room_id=?, guest_name=?, guest_email=?, guest_phone=?, guests_count=?, check_in=?, check_out=?,
-              stay_type=?, nights=?, extra_bedding=?, pets=?, discount=?, rate_per_night=?, total_amount=?, payment_status=?, agent_id=?, source=?, notes=?
+              stay_type=?, nights=?, extra_bedding=?, pets=?, discount=?, rate_per_night=?, total_amount=?, payment_status=?, agent_id=?,
+              agent_name=?, agent_fee=?, source=?, notes=?
         WHERE id = ?`,
       [
         next.room_id, next.guest_name, next.guest_email, next.guest_phone, next.guests_count, next.check_in, next.check_out,
         repriced ? q.stay_type : current.stay_type, nights, repriced ? q.extra_bedding : current.extra_bedding, repriced ? q.pets : current.pets, repriced ? q.discount : current.discount,
-        rate, total, paymentStatus(total, current.amount_paid), next.agent_id, next.source, next.notes, id,
+        rate, total, paymentStatus(total, current.amount_paid), next.agent_id, next.agent_name || null, next.agent_fee ?? null, next.source, next.notes, id,
       ],
     );
     return getBooking(id, conn);
@@ -246,10 +251,36 @@ async function recordPayment(id, { amount, method, kind, reference_no }, actor) 
   });
 }
 
+/**
+ * A typed agent name that matches an active agent login links the booking to that agent
+ * (so they can see it and its commission); otherwise the name is kept as a plain label.
+ * Mutates and returns `data`.
+ */
+async function resolveAgent(conn, data) {
+  const name = typeof data.agent_name === 'string' ? data.agent_name.trim() : '';
+  if (!name) { if ('agent_name' in data) data.agent_name = null; return data; }
+  const [[u]] = await conn.query(
+    `SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
+      WHERE r.name = 'agent' AND u.is_active = 1 AND (LOWER(u.full_name) = LOWER(?) OR LOWER(u.username) = LOWER(?)) LIMIT 1`,
+    [name, name],
+  );
+  if (u) { data.agent_id = u.id; data.agent_name = null; } else { data.agent_id = null; data.agent_name = name; }
+  return data;
+}
+
+/** Owner marks an agent commission paid (released) or not. */
+async function setCommissionReleased(id, released) {
+  const [[b]] = await pool.query('SELECT id, agent_fee FROM bookings WHERE id = ?', [id]);
+  if (!b) throw ApiError.notFound('Booking not found');
+  if (b.agent_fee == null) throw ApiError.unprocessable('Set the commission first.');
+  await pool.query('UPDATE bookings SET commission_released_at = ? WHERE id = ?', [released ? new Date() : null, id]);
+  return getBooking(id);
+}
+
 async function getBooking(id, conn = pool) {
   const [[row]] = await conn.query(
     `SELECT b.*, r.code AS room_code, r.name AS room_name,
-            bu.full_name AS booked_by_name, ag.full_name AS agent_name
+            bu.full_name AS booked_by_name, COALESCE(ag.full_name, b.agent_name) AS agent_name
        FROM bookings b
        JOIN rooms r ON r.id = b.room_id
        LEFT JOIN users bu ON bu.id = b.booked_by_user_id
@@ -263,5 +294,5 @@ async function getBooking(id, conn = pool) {
 module.exports = {
   ACTIVE_STATUSES, REVENUE_STATUSES, TRANSITIONS,
   rangesOverlap, paymentStatus, findConflicts, checkAvailability,
-  createBooking, updateBooking, changeStatus, recordPayment, getBooking,
+  createBooking, updateBooking, changeStatus, recordPayment, getBooking, resolveAgent, setCommissionReleased,
 };

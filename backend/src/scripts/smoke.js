@@ -152,6 +152,31 @@ async function main() {
   check('agent overview has no finance block', ov.status === 200 && !ov.body.finance && !!ov.body.mine);
   check('owner overview has finance block', !!(await call(owner, 'GET', '/reports/overview')).body.finance);
 
+  // ---------- agent commission (owner sets, admin sees, credited agent sees, others don't) ----------
+  {
+    const ci = d.addDays(base, 8);
+    const c = await mk(admin, ci, d.addDays(ci, 1), { status: 'confirmed', agent_name: me.full_name, agent_fee: 999 });
+    check('admin booking with agent name (201)', c.status === 201, JSON.stringify(c.body));
+    const id = c.body?.id;
+    check('typed agent name links the agent login', c.body?.agent_id === me.id);
+    check('admin cannot set commission', (await call(owner, 'GET', `/bookings/${id}`)).body?.agent_fee == null);
+    check('owner sets commission', (await call(owner, 'PATCH', `/bookings/${id}`, { agent_fee: 250 })).status === 200);
+    check('admin sees commission', Number((await call(admin, 'GET', `/bookings/${id}`)).body?.agent_fee) === 250);
+    check('credited agent sees commission', Number((await call(agent, 'GET', `/bookings/${id}`)).body?.agent_fee) === 250);
+    const other = await call(agent2, 'GET', `/bookings/${id}`);
+    check('other agent cannot see the booking or its commission', other.status === 404 || !('agent_fee' in (other.body || {})));
+    check('admin cannot release commission (403)', (await call(admin, 'POST', `/bookings/${id}/commission-release`, { released: true })).status === 403);
+    check('owner releases commission', !!(await call(owner, 'POST', `/bookings/${id}/commission-release`, { released: true })).body?.commission_released_at);
+    const mine = await call(agent, 'GET', `/reports/my-commissions?month=${ci.slice(0, 7)}`);
+    check('agent my-commissions counts the released fee', mine.status === 200 && mine.body.released >= 250 && mine.body.rows.some((r) => r.id === id));
+    const plain = await mk(admin, d.addDays(ci, 1), d.addDays(ci, 2), { status: 'confirmed', agent_name: 'MITCH' });
+    check('unknown agent name kept as label', plain.body?.agent_id == null && plain.body?.agent_name === 'MITCH');
+    const pages = await call(admin, 'GET', `/bookings?month=${ci.slice(0, 7)}&limit=1`);
+    const all = await call(admin, 'GET', `/bookings?month=${ci.slice(0, 7)}&limit=200`);
+    const sum = all.body.data.reduce((s, b) => s + Number(b.total_amount), 0);
+    check('ledger totals cover every page', Math.abs(Number(pages.body.totals.total_amount) - sum) < 0.01);
+  }
+
   // ---------- user management ----------
   const uname = `agent_${Date.now().toString(36)}`;
   const nu = await call(sa, 'POST', '/users', { full_name: 'Temp Agent', username: uname, email: `${uname}@sleephometel.test`, role: 'agent', password: 'TempPass123' });

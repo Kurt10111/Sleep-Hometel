@@ -14,6 +14,30 @@ router.get('/sales', requirePermission('reports.view'), ah(async (req, res) => {
   res.json(await salesReport(period, req.query.date));
 }));
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthOf = (m) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(m || '') ? m : d.today().slice(0, 7));
+const monthLabel = (m) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+
+/** GET /api/reports/my-commissions?month=YYYY-MM: an agent's credited bookings and commission */
+router.get('/my-commissions', requirePermission('bookings.view_own'), ah(async (req, res) => {
+  const month = monthOf(req.query.month);
+  const start = `${month}-01`;
+  const [rows] = await pool.query(
+    `SELECT b.id, b.created_at, b.guest_name, r.code AS room_code, b.stay_type, b.nights, b.total_amount,
+            b.agent_fee, b.commission_released_at, b.status, b.check_in
+       FROM bookings b JOIN rooms r ON r.id = b.room_id
+      WHERE b.agent_id = ? AND b.status IN (?) AND b.check_in >= ? AND b.check_in < ?
+      ORDER BY b.check_in`,
+    [req.user.id, REVENUE_STATUSES, start, d.addMonths(start, 1)],
+  );
+  const sum = (f) => rows.filter(f).reduce((s, b) => s + Number(b.agent_fee || 0), 0);
+  res.json({
+    month, label: monthLabel(month), bookings: rows.length,
+    earned: sum(() => true), released: sum((b) => b.commission_released_at), unpaid: sum((b) => !b.commission_released_at),
+    rows,
+  });
+}));
+
 /**
  * GET /api/reports/overview
  * Role-aware dashboard numbers. Financial figures only for users with reports.view;
