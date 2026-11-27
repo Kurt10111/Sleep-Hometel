@@ -258,7 +258,10 @@ async function recordPayment(id, { amount, method, kind, reference_no }, actor) 
  */
 async function resolveAgent(conn, data) {
   const name = typeof data.agent_name === 'string' ? data.agent_name.trim() : '';
-  if (!name) { if ('agent_name' in data) data.agent_name = null; return data; }
+  if (!name) {
+    if ('agent_name' in data) { data.agent_name = null; data.agent_id = null; } // cleared: walk-in, no agent credit
+    return data;
+  }
   const [[u]] = await conn.query(
     `SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
       WHERE r.name = 'agent' AND u.is_active = 1 AND (LOWER(u.full_name) = LOWER(?) OR LOWER(u.username) = LOWER(?)) LIMIT 1`,

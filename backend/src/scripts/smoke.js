@@ -187,9 +187,24 @@ async function main() {
     check('owner sets commission on a checked-out booking', late.status === 200 && Number(late.body?.agent_fee) === 175, JSON.stringify(late.body));
     const plain = await mk(admin, d.addDays(ci, 1), d.addDays(ci, 2), { status: 'confirmed', agent_name: 'MITCH' });
     check('unknown agent name kept as label', plain.body?.agent_id == null && plain.body?.agent_name === 'MITCH');
+    // Review fixes: agent identity changes and ledger totals
+    const moved = await call(admin, 'PATCH', `/bookings/${id}`, { agent_name: 'GAB' });
+    check('admin cannot move a commissioned booking to another agent (403)', moved.status === 403, JSON.stringify(moved.body));
+    const nofee = await mk(admin, d.addDays(ci, 2), d.addDays(ci, 3), { status: 'confirmed', agent_name: me.full_name });
+    const cleared = await call(admin, 'PATCH', `/bookings/${nofee.body?.id}`, { agent_name: '' });
+    check('clearing the agent removes the agent login credit', cleared.status === 200 && cleared.body?.agent_id == null, JSON.stringify(cleared.body));
+    const cx = await mk(admin, d.addDays(ci, 3), d.addDays(ci, 4), { status: 'confirmed' });
+    await call(admin, 'POST', `/bookings/${cx.body?.id}/status`, { status: 'cancelled' });
+    const ledger = await call(owner, 'GET', `/bookings?month=${ci.slice(0, 7)}&limit=1`);
+    const report = await call(owner, 'GET', `/reports/summary?month=${ci.slice(0, 7)}`);
+    check('ledger totals match the sales report (cancelled excluded)',
+      Math.abs(Number(ledger.body.totals.total_amount) - report.body.total_sales) < 0.01
+      && Math.abs(Number(ledger.body.totals.balance) - report.body.balance_receivable) < 0.01,
+      `${ledger.body.totals.total_amount} vs ${report.body.total_sales}`);
     const pages = await call(admin, 'GET', `/bookings?month=${ci.slice(0, 7)}&limit=1`);
     const all = await call(admin, 'GET', `/bookings?month=${ci.slice(0, 7)}&limit=200`);
-    const sum = all.body.data.reduce((s, b) => s + Number(b.total_amount), 0);
+    const sum = all.body.data.filter((b) => ['confirmed', 'checked_in', 'checked_out'].includes(b.status))
+      .reduce((s, b) => s + Number(b.total_amount), 0);
     check('ledger totals cover every page', Math.abs(Number(pages.body.totals.total_amount) - sum) < 0.01);
   }
 

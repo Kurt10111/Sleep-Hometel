@@ -84,11 +84,14 @@ router.get('/', requirePermission('bookings.view_all', 'bookings.view_own'), ah(
                          SUM(CASE WHEN kind <> 'down_payment' THEN amount ELSE 0 END) AS walkin
                     FROM payments GROUP BY booking_id)`;
   const own = isOwnOnly(req.user);
-  const feeSum = own ? 'CASE WHEN b.agent_id = ? THEN b.agent_fee END' : 'b.agent_fee';
+  // Totals count only real sales (same statuses as the Sales Report); cancelled / pending rows still list
+  const rev = `b.status IN (${svc.REVENUE_STATUSES.map((s) => `'${s}'`).join(',')})`;
+  const feeSum = own ? `CASE WHEN ${rev} AND b.agent_id = ? THEN b.agent_fee END` : `CASE WHEN ${rev} THEN b.agent_fee END`;
   const [[agg]] = await pool.query(
-    `SELECT COUNT(*) AS total, COALESCE(SUM(b.total_amount),0) AS total_amount,
-            COALESCE(SUM(pm.downpayment),0) AS downpayment, COALESCE(SUM(pm.walkin),0) AS walkin,
-            COALESCE(SUM(b.total_amount - b.amount_paid),0) AS balance,
+    `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN ${rev} THEN b.total_amount END),0) AS total_amount,
+            COALESCE(SUM(CASE WHEN ${rev} THEN pm.downpayment END),0) AS downpayment,
+            COALESCE(SUM(CASE WHEN ${rev} THEN pm.walkin END),0) AS walkin,
+            COALESCE(SUM(CASE WHEN ${rev} THEN b.total_amount - b.amount_paid END),0) AS balance,
             COALESCE(SUM(${feeSum}),0) AS agent_fee
        FROM bookings b LEFT JOIN ${money} pm ON pm.booking_id = b.id ${whereSql}`,
     own ? [req.user.id, ...params] : params,
@@ -182,6 +185,12 @@ router.patch('/:id', requirePermission('bookings.update', 'bookings.update_own')
     await pool.query('UPDATE bookings SET agent_fee = ? WHERE id = ?', [patch.agent_fee, current.id]);
     audit(req, 'commission.set', 'booking', current.id, patch);
     return res.json(hideCommission(req.user, await svc.getBooking(current.id)));
+  }
+  // Once the owner has set a commission, only the owner may change who receives it
+  const norm = (v) => (v || '').trim().toLowerCase();
+  if ('agent_name' in patch && current.agent_fee != null && !can(req.user, 'commissions.manage')
+      && norm(patch.agent_name) !== norm(current.agent_name)) {
+    throw ApiError.forbidden('Only the owner can change the agent once a commission is set.');
   }
   if (!can(req.user, 'bookings.update')) {
     if (current.status !== 'pending') throw ApiError.forbidden('Only pending bookings can be edited by agents. Ask an admin.');

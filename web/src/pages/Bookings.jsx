@@ -69,6 +69,7 @@ export default function Bookings() {
                 <tbody>
                   {data.data.map((b) => {
                     const showFee = 'agent_fee' in b;
+                    const owes = Number(b.balance) > 0 && !['cancelled', 'no_show'].includes(b.status);
                     const state = commissionState(b);
                     return (
                       <tr key={b.id} onClick={() => setOpenId(b.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpenId(b.id)}>
@@ -81,7 +82,7 @@ export default function Bookings() {
                         <td className="right num"><b>{money(b.total_amount)}</b></td>
                         <td className="right num">{money(b.downpayment)}</td>
                         <td className="right num">{money(b.walkin)}</td>
-                        <td className={`right num ${Number(b.balance) > 0 ? 'text-red' : 'muted'}`}>{Number(b.balance) > 0 ? money(b.balance) : '—'}</td>
+                        <td className={`right num ${owes ? 'text-red' : 'muted'}`}>{owes ? money(b.balance) : '—'}</td>
                         <td className="nowrap">{b.payment_mode ? METHODS[b.payment_mode] : <span className="muted">—</span>}</td>
                         <td className="nowrap">{b.agent_name || <span className="muted">Walk-in</span>}</td>
                         <td className="right num">
@@ -97,7 +98,7 @@ export default function Bookings() {
                 {t && (
                   <tfoot>
                     <tr>
-                      <td colSpan={6}>Total · {data.total} booking{data.total === 1 ? '' : 's'}</td>
+                      <td colSpan={6}>Total sales <span className="small muted" style={{ fontWeight: 400 }}>(confirmed, checked-in and checked-out)</span></td>
                       <td className="right num">{money(t.total_amount)}</td>
                       <td className="right num">{money(t.downpayment)}</td>
                       <td className="right num">{money(t.walkin)}</td>
