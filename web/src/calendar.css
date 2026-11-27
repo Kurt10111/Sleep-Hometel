@@ -1,0 +1,127 @@
+/* ==========================================================================
+   Staff availability: month calendar + day agenda
+   ========================================================================== */
+:root {
+  --st-confirmed: var(--purple-700);
+  --st-pending: #e9a23b;
+  --st-checked_in: var(--green);
+  --st-checked_out: #a1a6b8;
+}
+
+.avail-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.avail-layout > .card:last-child { position: sticky; top: 76px; }
+
+.cal-toolbar { gap: 12px; }
+.month-nav { display: flex; align-items: center; gap: 10px; }
+.month-nav h2 { min-width: 170px; text-align: center; font-size: 17px; }
+.cal-filters .input { width: auto; min-width: 180px; height: 32px; }
+.view-toggle button { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Legend swatches */
+.legend i.legend-confirmed { background: var(--st-confirmed); }
+.legend i.legend-pending { background: var(--st-pending); }
+.legend i.legend-checked_in { background: var(--st-checked_in); }
+.legend i.legend-checked_out { background: var(--st-checked_out); }
+
+/* ---------- Month grid ---------- */
+.mcal { padding: 12px 16px 16px; }
+.mcal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.mcal-head { margin-bottom: 6px; }
+.mcal-dow { text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.mcal-dow .short { display: none; }
+
+.mcal-day {
+  position: relative; min-height: 104px; padding: 6px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--white); text-align: left; font: inherit; color: var(--text); cursor: pointer;
+  display: flex; flex-direction: column; gap: 4px; overflow: hidden; transition: border-color .12s, box-shadow .12s;
+}
+.mcal-day:hover { border-color: var(--purple-200); }
+.mcal-day.other { background: var(--surface); color: var(--muted); }
+.mcal-day.other .mcal-items, .mcal-day.other .mcal-dots { opacity: .55; }
+.mcal-day.past .mcal-num { color: var(--muted); }
+.mcal-day.full { background: #fbf9ff; }
+.mcal-day.selected { border-color: var(--purple-600); box-shadow: 0 0 0 2px var(--purple-200); }
+.mcal-num { font-size: 13px; font-weight: 700; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; }
+.mcal-day.today .mcal-num { background: var(--ink-900); color: #fff; }
+
+.mcal-items { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mcal-chip {
+  display: block; font-size: 11px; font-weight: 600; line-height: 1.5; padding: 0 6px; border-radius: 5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; background: var(--st-confirmed);
+}
+.mcal-chip.pending { background: var(--st-pending); color: #3d2600; }
+.mcal-chip.checked_in { background: var(--st-checked_in); }
+.mcal-chip.checked_out { background: var(--st-checked_out); }
+.mcal-more { font-size: 11px; color: var(--muted); font-weight: 600; padding-left: 2px; }
+.mcal-free { margin-top: auto; font-size: 11px; font-weight: 600; color: var(--green); }
+.mcal-free.none { color: var(--red); }
+
+/* Single-room filter: the whole cell is the booking colour */
+.mcal-day.single { color: #fff; border-color: transparent; background: var(--st-confirmed); }
+.mcal-day.single.pending { background: var(--st-pending); color: #3d2600; }
+.mcal-day.single.checked_in { background: var(--st-checked_in); }
+.mcal-day.single.checked_out { background: var(--st-checked_out); }
+.mcal-day.single.selected { box-shadow: 0 0 0 2px var(--ink-900); }
+.mcal-single-name { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.mcal-dots { display: none; }
+
+/* ---------- Day agenda ---------- */
+.agenda-head { padding: 16px; border-bottom: 1px solid var(--border); }
+.agenda-list { list-style: none; margin: 0; padding: 0; }
+.agenda-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); border-left: 4px solid transparent; }
+.agenda-row:last-child { border-bottom: 0; }
+.agenda-row.confirmed { border-left-color: var(--st-confirmed); }
+.agenda-row.pending { border-left-color: var(--st-pending); }
+.agenda-row.checked_in { border-left-color: var(--st-checked_in); }
+.agenda-row.checked_out { border-left-color: var(--st-checked_out); }
+.agenda-row.free { border-left-color: var(--green-bg); }
+.agenda-row.blocked { opacity: .65; }
+.agenda-room { display: flex; flex-direction: column; width: 92px; flex-shrink: 0; }
+.agenda-room .small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agenda-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.agenda-booking { all: unset; display: flex; flex-direction: column; gap: 3px; cursor: pointer; min-width: 0; }
+.agenda-booking:disabled { cursor: default; }
+.agenda-booking:hover:not(:disabled) b { color: var(--purple-700); text-decoration: underline; }
+.agenda-booking .small svg, .agenda-body > .small svg { vertical-align: -2px; }
+.agenda-free { color: var(--green); font-weight: 600; }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1100px) {
+  .avail-layout { grid-template-columns: 1fr; }
+  .avail-layout > .card:last-child { position: static; }
+  .mcal-day { min-height: 92px; }
+}
+
+@media (max-width: 720px) {
+  .view-toggle { display: none; } /* calendar only on phones */
+  .cal-toolbar { flex-direction: column; align-items: stretch; }
+  .month-nav { justify-content: space-between; }
+  .month-nav h2 { min-width: 0; }
+  .cal-filters { width: 100%; }
+  .cal-filters .input { flex: 1; min-width: 0; }
+
+  .mcal { padding: 8px 8px 12px; }
+  .mcal-grid { gap: 3px; }
+  .mcal-dow .full { display: none; }
+  .mcal-dow .short { display: inline; }
+  .mcal-day { min-height: 0; aspect-ratio: 1 / 1.15; padding: 4px 2px; border-radius: 8px; align-items: center; gap: 2px; }
+  .mcal-num { width: 22px; height: 22px; font-size: 12px; }
+  .mcal-items { display: none; }
+  .mcal-day.single .mcal-items { display: none; }
+  .mcal-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; max-width: 30px; }
+  .mcal-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--st-confirmed); }
+  .mcal-dots i.pending { background: var(--st-pending); }
+  .mcal-dots i.checked_in { background: var(--st-checked_in); }
+  .mcal-dots i.checked_out { background: var(--st-checked_out); }
+  .mcal-free { font-size: 9px; margin-top: auto; }
+  .mcal-day.other .mcal-free { display: none; }
+
+  .agenda-row { padding: 12px; gap: 10px; flex-wrap: wrap; }
+  .agenda-room { width: 72px; }
+  .agenda-row > .btn { margin-left: auto; }
+}
+
+@media (max-width: 380px) {
+  .mcal-free { display: none; }
+}

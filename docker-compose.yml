@@ -1,0 +1,15 @@
+# Optional: a local MySQL 8 for development.
+#   docker compose up -d
+# Then set DB_PORT=3318 and DB_PASSWORD=devpass in backend/.env
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: bluehaven-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: devpass
+    ports:
+      - "3318:3306"
+    volumes:
+      - bluehaven-mysql:/var/lib/mysql
+volumes:
+  bluehaven-mysql:

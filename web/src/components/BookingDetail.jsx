@@ -1,0 +1,149 @@
+import { useState } from 'react';
+import { api } from '../api';
+import { useAuth } from '../auth';
+import { fmtDateTime, METHODS, money, moneyExact, SOURCES, STATUS, stayLabel } from '../format';
+import BookingForm from './BookingForm';
+import { ErrorAlert, Field, Loading, Modal, PaymentBadge, StatusBadge, useAsync, useToast } from './ui';
+
+const NEXT = {
+  pending: ['confirmed', 'cancelled'],
+  confirmed: ['checked_in', 'no_show', 'cancelled'],
+  checked_in: ['checked_out'],
+};
+const ACTION_LABEL = {
+  confirmed: 'Confirm', cancelled: 'Cancel booking', checked_in: 'Check in', checked_out: 'Check out', no_show: 'Mark no-show',
+};
+
+export default function BookingDetail({ id, onClose, onChanged }) {
+  const { can, user } = useAuth();
+  const toast = useToast();
+  const { data: b, loading, error, reload } = useAsync(() => api(`/bookings/${id}`), [id]);
+  const [actionError, setActionError] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const [pay, setPay] = useState({ amount: '', method: 'cash' });
+
+  const changed = () => { reload(); onChanged?.(); };
+
+  const setStatus = async (status) => {
+    if (status === 'cancelled' && !window.confirm('Cancel this booking? The room will be released.')) return;
+    setActionError(null);
+    try {
+      await api(`/bookings/${id}/status`, { method: 'POST', body: { status } });
+      toast(`Booking ${STATUS[status].label.toLowerCase()}`);
+      changed();
+    } catch (e) { setActionError(e); }
+  };
+
+  const addPayment = async (e) => {
+    e.preventDefault();
+    setActionError(null);
+    try {
+      await api(`/bookings/${id}/payments`, { method: 'POST', body: { amount: Number(pay.amount), method: pay.method } });
+      setPay({ amount: '', method: 'cash' });
+      toast('Payment recorded');
+      changed();
+    } catch (err) { setActionError(err); }
+  };
+
+  if (editing && b) {
+    return <BookingForm booking={b} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); changed(); }} />;
+  }
+
+  const allowed = (b && NEXT[b.status]) ? NEXT[b.status].filter((s) =>
+    can('bookings.approve') ||
+    (s === 'cancelled' && (can('bookings.cancel') || (can('bookings.cancel_own') && b.status === 'pending')))) : [];
+  const editable = b && ['pending', 'confirmed', 'checked_in'].includes(b.status) &&
+    (can('bookings.update') || (can('bookings.update_own') && b.status === 'pending'));
+  const balance = b ? b.total_amount - b.amount_paid : 0;
+
+  return (
+    <Modal title={b ? `Booking ${b.reference}` : 'Booking'} onClose={onClose} size="lg"
+      footer={b && (
+        <>
+          {editable && <button className="btn btn-secondary" onClick={() => setEditing(true)}>Edit details</button>}
+          <div className="spacer" />
+          {allowed.map((s) => (
+            <button key={s} className={`btn ${s === 'cancelled' || s === 'no_show' ? 'btn-danger' : 'btn-primary'}`} onClick={() => setStatus(s)}>
+              {ACTION_LABEL[s]}
+            </button>
+          ))}
+        </>
+      )}>
+      {loading && <Loading />}
+      <ErrorAlert error={error || actionError} />
+      {b && (
+        <div className="stack">
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            <StatusBadge status={b.status} /> <PaymentBadge status={b.payment_status} />
+            <span className="badge badge-gray">{SOURCES[b.source]}</span>
+          </div>
+          <div className="grid grid-2">
+            <div className="card card-pad stack" style={{ gap: 8 }}>
+              <h3>Stay</h3>
+              <div><span className="muted">Room</span><br /><b>{b.room_code}</b> · {b.room_name}</div>
+              <div><span className="muted">Check-in</span><br />{fmtDateTime(b.check_in)}</div>
+              <div><span className="muted">Check-out</span><br />{fmtDateTime(b.check_out)}</div>
+              <div><span className="muted">Length / guests</span><br />{stayLabel(b)} · {b.guests_count} guest{b.guests_count > 1 ? 's' : ''}{b.extra_bedding > 0 ? ` · ${b.extra_bedding} extra bed set${b.extra_bedding > 1 ? 's' : ''}` : ''}{b.pets > 0 ? ` · ${b.pets} small pet${b.pets > 1 ? 's' : ''}` : ''}{Number(b.discount) > 0 ? ` · long-stay discount −${money(b.discount)}` : ''}</div>
+            </div>
+            <div className="card card-pad stack" style={{ gap: 8 }}>
+              <h3>Guest</h3>
+              <div><b>{b.guest_name}</b></div>
+              <div className="muted">{b.guest_email || 'No email'} · {b.guest_phone || 'No phone'}</div>
+              <div><span className="muted">Booked by</span><br />{b.booked_by_name || '—'}</div>
+              <div><span className="muted">Agent credited</span><br />{b.agent_name || 'Direct'}</div>
+            </div>
+          </div>
+          {b.notes && <div className="alert alert-info">{b.notes}</div>}
+
+          <div className="card">
+            <div className="card-head">
+              <h3>Payments</h3>
+              <div className="row num">
+                <span className="muted">Total</span> <b>{moneyExact(b.total_amount)}</b>
+                <span className="muted" style={{ marginLeft: 12 }}>Balance</span>
+                <b style={{ color: balance > 0 ? 'var(--red)' : 'var(--green)' }}>{moneyExact(balance)}</b>
+              </div>
+            </div>
+            <div className="table-wrap">
+              <table className="table">
+                <thead><tr><th>Date</th><th>Type</th><th>Method</th><th>Received by</th><th className="right">Amount</th></tr></thead>
+                <tbody>
+                  {b.payments.length === 0 && <tr><td colSpan={5} className="muted">No payments yet.</td></tr>}
+                  {b.payments.map((p) => (
+                    <tr key={p.id}>
+                      <td>{fmtDateTime(p.paid_at)}</td>
+                      <td>{p.kind.replace('_', ' ')}</td>
+                      <td>{METHODS[p.method]}</td>
+                      <td>{p.received_by_name || '—'}</td>
+                      <td className="right num">{money(p.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {can('payments.record') && !['cancelled', 'no_show'].includes(b.status) && (
+              <form className="toolbar" style={{ padding: 16, borderTop: '1px solid var(--border)' }} onSubmit={addPayment}>
+                <Field label="Record payment (negative = refund)">
+                  <input className="input" type="number" step="0.01" required value={pay.amount}
+                    placeholder={balance > 0 ? balance.toFixed(2) : '0.00'} onChange={(e) => setPay({ ...pay, amount: e.target.value })} />
+                </Field>
+                <Field label="Method">
+                  <select className="input" value={pay.method} onChange={(e) => setPay({ ...pay, method: e.target.value })}>
+                    {Object.entries(METHODS).filter(([k]) => k !== 'check').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  </select>
+                </Field>
+                <button className="btn btn-primary">Add payment</button>
+                {balance > 0 && (
+                  <button type="button" className="btn btn-secondary" onClick={() => setPay({ ...pay, amount: balance.toFixed(2) })}>Fill balance</button>
+                )}
+              </form>
+            )}
+          </div>
+          {user.role === 'agent' && b.status === 'pending' && (
+            <p className="small muted">Waiting for an admin to confirm. You can edit or cancel while it is pending.</p>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}

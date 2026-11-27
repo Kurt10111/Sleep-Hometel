@@ -1,0 +1,180 @@
+const router = require('express').Router();
+const { z } = require('zod');
+const { pool } = require('../config/db');
+const { ah, parse, ApiError } = require('../utils/http');
+const { authenticate, requirePermission, can } = require('../middleware/auth');
+const { audit } = require('../services/audit');
+const svc = require('../services/bookingService');
+const { toSqlDateTime } = require('../utils/dates');
+const { capacityOf, getFees, quote } = require('../services/pricing');
+
+router.use(authenticate);
+
+const dt = (defTime) =>
+  z.string().transform((v, ctx) => {
+    const out = toSqlDateTime(v, defTime);
+    if (!out) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Use YYYY-MM-DD or YYYY-MM-DDTHH:MM' });
+    return out;
+  });
+
+const bookingSchema = z.object({
+  room_id: z.coerce.number().int().positive(),
+  guest_name: z.string().trim().min(2).max(120),
+  guest_email: z.string().trim().email().max(160).optional().nullable().or(z.literal('')),
+  guest_phone: z.string().trim().max(40).optional().nullable(),
+  guests_count: z.coerce.number().int().min(1).max(50).default(1),
+  extra_bedding: z.coerce.number().int().min(0).max(50).default(0),
+  pets: z.coerce.number().int().min(0).max(10).default(0),
+  check_in: dt('14:00'),
+  check_out: dt('12:00'),
+  status: z.enum(['pending', 'confirmed']).optional(),
+  source: z.enum(['walk_in', 'agent', 'inquiry', 'phone', 'online', 'other']).optional(),
+  agent_id: z.coerce.number().int().positive().optional().nullable(),
+  rate_per_night: z.coerce.number().positive().optional(),
+  total_amount: z.coerce.number().min(0).optional(),
+  amount_paid: z.coerce.number().min(0).optional(),
+  payment_method: z.enum(['cash', 'gcash', 'bank_transfer', 'card', 'other']).optional(),
+  payment_reference: z.string().max(80).optional().nullable(),
+  notes: z.string().max(2000).optional().nullable(),
+});
+
+const isOwnOnly = (user) => !can(user, 'bookings.view_all');
+
+/** Load a booking and make sure the caller may touch it (agents: only their own). */
+async function loadScoped(req) {
+  const b = await svc.getBooking(req.params.id);
+  if (!b) throw ApiError.notFound('Booking not found');
+  if (isOwnOnly(req.user) && b.booked_by_user_id !== req.user.id && b.agent_id !== req.user.id) {
+    throw ApiError.notFound('Booking not found');
+  }
+  return b;
+}
+
+/** GET /api/bookings?status=&room_id=&from=&to=&q=&agent_id=&page=&limit= */
+router.get('/', requirePermission('bookings.view_all', 'bookings.view_own'), ah(async (req, res) => {
+  const { status, room_id, from, to, q, agent_id } = req.query;
+  const page = Math.max(Number(req.query.page) || 1, 1);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 25, 1), 200);
+  const where = [];
+  const params = [];
+  if (isOwnOnly(req.user)) { where.push('(b.booked_by_user_id = ? OR b.agent_id = ?)'); params.push(req.user.id, req.user.id); }
+  if (status) { where.push('b.status IN (?)'); params.push(String(status).split(',')); }
+  if (room_id) { where.push('b.room_id = ?'); params.push(room_id); }
+  if (agent_id) { where.push('b.agent_id = ?'); params.push(agent_id); }
+  if (from) { where.push('b.check_out > ?'); params.push(`${from} 00:00:00`); }
+  if (to) { where.push('b.check_in < ?'); params.push(`${to} 23:59:59`); }
+  if (q) {
+    where.push('(b.guest_name LIKE ? OR b.reference LIKE ? OR b.guest_email LIKE ? OR b.guest_phone LIKE ?)');
+    params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM bookings b ${whereSql}`, params);
+  const [rows] = await pool.query(
+    `SELECT b.*, r.code AS room_code, r.name AS room_name, bu.full_name AS booked_by_name, ag.full_name AS agent_name
+       FROM bookings b
+       JOIN rooms r ON r.id = b.room_id
+       LEFT JOIN users bu ON bu.id = b.booked_by_user_id
+       LEFT JOIN users ag ON ag.id = b.agent_id
+      ${whereSql}
+      ORDER BY b.check_in DESC
+      LIMIT ? OFFSET ?`,
+    [...params, limit, (page - 1) * limit],
+  );
+  res.json({ data: rows, page, limit, total });
+}));
+
+/** GET /api/bookings/check-availability?room_id=&check_in=&check_out=&exclude_id= */
+router.get('/check-availability', requirePermission('rooms.view'), ah(async (req, res) => {
+  const checkIn = toSqlDateTime(req.query.check_in, '14:00');
+  const checkOut = toSqlDateTime(req.query.check_out, '12:00');
+  if (!req.query.room_id || !checkIn || !checkOut) throw ApiError.badRequest('room_id, check_in and check_out are required');
+  if (checkOut <= checkIn) throw ApiError.unprocessable('Check-out must be after check-in.');
+  const result = await svc.checkAvailability(Number(req.query.room_id), checkIn, checkOut, Number(req.query.exclude_id) || null);
+  const [[room]] = await pool.query('SELECT * FROM rooms WHERE id = ?', [req.query.room_id]);
+  if (!room) throw ApiError.notFound('Room not found');
+  const q = quote(room, {
+    check_in: checkIn, check_out: checkOut,
+    guests_count: Number(req.query.guests_count) || 1, extra_bedding: Number(req.query.extra_bedding) || 0, pets: Number(req.query.pets) || 0,
+  }, await getFees());
+  res.json({
+    quote: { ...q, capacity: capacityOf(room) },
+    available: result.available,
+    conflicts: result.conflicts.map(({ reference, check_in, check_out, status }) => ({ reference, check_in, check_out, status })),
+  });
+}));
+
+router.get('/:id', requirePermission('bookings.view_all', 'bookings.view_own'), ah(async (req, res) => {
+  const b = await loadScoped(req);
+  const [payments] = await pool.query(
+    `SELECT p.*, u.full_name AS received_by_name FROM payments p LEFT JOIN users u ON u.id = p.received_by
+      WHERE p.booking_id = ? ORDER BY p.paid_at`,
+    [b.id],
+  );
+  res.json({ ...b, payments });
+}));
+
+router.post('/', requirePermission('bookings.create'), ah(async (req, res) => {
+  const data = parse(bookingSchema, req.body);
+  if (req.user.role === 'agent') {
+    // Agents always book for themselves, at list price, and their bookings await admin approval.
+    Object.assign(data, { agent_id: req.user.id, source: 'agent', status: 'pending' });
+    delete data.rate_per_night;
+    delete data.total_amount;
+  } else if (!can(req.user, 'bookings.approve')) {
+    data.status = 'pending';
+    delete data.total_amount;
+  }
+  if (data.agent_id) data.source = data.source || 'agent';
+  const booking = await svc.createBooking(data, req.user);
+  audit(req, 'booking.create', 'booking', booking.id, { reference: booking.reference, room: booking.room_code });
+  res.status(201).json(booking);
+}));
+
+router.patch('/:id', requirePermission('bookings.update', 'bookings.update_own'), ah(async (req, res) => {
+  const current = await loadScoped(req);
+  const patch = parse(bookingSchema.omit({ status: true, amount_paid: true, payment_method: true, payment_reference: true }).partial(), req.body);
+  if (!can(req.user, 'bookings.update')) {
+    if (current.status !== 'pending') throw ApiError.forbidden('Only pending bookings can be edited by agents. Ask an admin.');
+    delete patch.agent_id; delete patch.source; delete patch.rate_per_night; delete patch.total_amount;
+  }
+  if (!can(req.user, 'bookings.approve')) { delete patch.rate_per_night; delete patch.total_amount; }
+  const booking = await svc.updateBooking(current.id, patch, req.user);
+  audit(req, 'booking.update', 'booking', booking.id, patch);
+  res.json(booking);
+}));
+
+/** POST /api/bookings/:id/status { status } */
+router.post('/:id/status', requirePermission('bookings.approve', 'bookings.cancel', 'bookings.cancel_own'), ah(async (req, res) => {
+  const { status } = parse(
+    z.object({ status: z.enum(['pending', 'confirmed', 'checked_in', 'checked_out', 'cancelled', 'no_show']) }),
+    req.body,
+  );
+  const b = await loadScoped(req);
+  const u = req.user;
+  const allowed =
+    can(u, 'bookings.approve') ||
+    (status === 'cancelled' && (can(u, 'bookings.cancel') || (can(u, 'bookings.cancel_own') && b.status === 'pending')));
+  if (!allowed) throw ApiError.forbidden('You cannot set this status.');
+  const updated = await svc.changeStatus(b.id, status, u);
+  audit(req, `booking.${status}`, 'booking', b.id, { from: b.status, to: status });
+  res.json(updated);
+}));
+
+router.post('/:id/payments', requirePermission('payments.record'), ah(async (req, res) => {
+  const body = parse(
+    z.object({
+      amount: z.coerce.number().refine((n) => n !== 0, 'Amount cannot be zero'),
+      method: z.enum(['cash', 'gcash', 'bank_transfer', 'card', 'other']).default('cash'),
+      kind: z.enum(['down_payment', 'balance', 'full', 'refund']).optional(),
+      reference_no: z.string().max(80).optional().nullable(),
+    }),
+    req.body,
+  );
+  const b = await loadScoped(req);
+  const updated = await svc.recordPayment(b.id, body, req.user);
+  audit(req, 'booking.payment', 'booking', b.id, body);
+  res.status(201).json(updated);
+}));
+
+module.exports = router;
+module.exports.bookingSchema = bookingSchema;

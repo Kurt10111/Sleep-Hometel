@@ -1,0 +1,26 @@
+{
+  "expo": {
+    "name": "Sleep Hometel Staff",
+    "slug": "sleephometel-staff",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#ffffff",
+    "primaryColor": "#6d28d9",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.sleephometel.staff"
+    },
+    "android": {
+      "package": "com.sleephometel.staff",
+      "adaptiveIcon": {
+        "backgroundColor": "#6d28d9"
+      }
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-asset",
+      "expo-font"
+    ]
+  }
+}

@@ -1,0 +1,173 @@
+/**
+ * End-to-end smoke test against a running API with seeded data.
+ *   npm run db:reset && npm start      (in one terminal)
+ *   npm run smoke                      (in another)
+ * Set API_URL to point elsewhere (default http://localhost:4000).
+ */
+const { pool } = require('../config/db');
+const d = require('../utils/dates');
+
+const API = (process.env.API_URL || `http://localhost:${process.env.PORT || 4000}`).replace(/\/$/, '');
+const PASSWORD = process.env.SEED_PASSWORD || 'Password123!';
+let failures = 0;
+
+function check(name, cond, extra = '') {
+  console.log(`${cond ? '  ok ' : 'FAIL '} ${name}${extra && !cond ? `  -> ${extra}` : ''}`);
+  if (!cond) failures++;
+}
+
+async function call(token, method, path, body) {
+  const res = await fetch(`${API}/api${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+const login = async (id) => (await call(null, 'POST', '/auth/login', { identifier: id, password: PASSWORD })).body?.token;
+
+async function main() {
+  // ---------- auth ----------
+  const bad = await call(null, 'POST', '/auth/login', { identifier: 'owner', password: 'nope' });
+  check('wrong password rejected (401)', bad.status === 401);
+  const [sa, owner, admin, agent, agent2] = await Promise.all(['superadmin', 'owner', 'admin', 'agent', 'agent2'].map(login));
+  check('all 5 seeded accounts can sign in', [sa, owner, admin, agent, agent2].every(Boolean));
+  check('unauthenticated request blocked (401)', (await call(null, 'GET', '/bookings')).status === 401);
+
+  // ---------- RBAC ----------
+  check('agent cannot read expenses (403)', (await call(agent, 'GET', '/expenses')).status === 403);
+  check('agent cannot read sales reports (403)', (await call(agent, 'GET', '/reports/sales')).status === 403);
+  check('agent cannot manage users (403)', (await call(agent, 'GET', '/users')).status === 403);
+  check('admin cannot manage users (403)', (await call(admin, 'POST', '/users', {})).status === 403);
+  check('owner can view users', (await call(owner, 'GET', '/users')).status === 200);
+  check('owner cannot open audit log (403)', (await call(owner, 'GET', '/admin/audit-logs')).status === 403);
+  check('superadmin can open audit log', (await call(sa, 'GET', '/admin/audit-logs')).status === 200);
+  const ownList = await call(agent, 'GET', '/bookings?limit=200');
+  const me = (await call(agent, 'GET', '/auth/me')).body.user;
+  check('agent only sees own bookings', ownList.body.data.every((b) => b.booked_by_user_id === me.id || b.agent_id === me.id));
+
+  // ---------- booking + double-booking ----------
+  const [[room]] = await pool.query("SELECT id, code FROM rooms WHERE status='available' ORDER BY id DESC LIMIT 1");
+  const base = d.addDays(d.today(), 200 + Math.floor(Math.random() * 150)); // far future, clear dates
+  await pool.query('DELETE FROM bookings WHERE room_id = ? AND check_in >= ? AND check_in < ?', [room.id, base, d.addDays(base, 10)]);
+  const mk = (tok, ci, co, extra = {}) => call(tok, 'POST', '/bookings', {
+    room_id: room.id, guest_name: 'Smoke Test', guests_count: 1, check_in: ci, check_out: co, ...extra,
+  });
+
+  const first = await mk(admin, base, d.addDays(base, 3), { status: 'confirmed', amount_paid: 500 });
+  check('admin creates confirmed booking (201)', first.status === 201, JSON.stringify(first.body));
+  check('down payment -> partial', first.body?.payment_status === 'partial');
+
+  const overlap = await mk(agent, d.addDays(base, 1), d.addDays(base, 2));
+  check('overlapping booking rejected (409 DOUBLE_BOOKING)', overlap.status === 409 && overlap.body?.details?.code === 'DOUBLE_BOOKING');
+  check('agent does not see other guest names in conflict', overlap.body?.details?.conflicts?.every((c) => !c.guest_name));
+
+  const turnover = await mk(agent, `${d.addDays(base, 3)}T14:00`, d.addDays(base, 5));
+  check('same-day turnover (checkout 12:00, check-in 14:00) allowed', turnover.status === 201, JSON.stringify(turnover.body));
+  check('agent booking is pending and credited to agent', turnover.body?.status === 'pending' && turnover.body?.agent_id === me.id);
+
+  const early = await mk(admin, `${d.addDays(base, 2)}T08:00`, `${d.addDays(base, 3)}T11:00`);
+  check('partial-day overlap rejected', early.status === 409);
+
+  // race: 8 parallel requests for the same free slot -> exactly 1 wins
+  const raceStart = d.addDays(base, 6);
+  const race = await Promise.all(Array.from({ length: 8 }, (_, i) => mk(i % 2 ? agent : agent2, raceStart, d.addDays(raceStart, 2))));
+  check('concurrent requests: exactly one succeeds', race.filter((r) => r.status === 201).length === 1, race.map((r) => r.status).join(','));
+  check('concurrent requests: the rest get 409', race.filter((r) => r.status === 409).length === 7);
+
+  // trigger: bypass the API entirely
+  let triggerBlocked = false;
+  try {
+    await pool.query(
+      `INSERT INTO bookings (reference, room_id, guest_name, check_in, check_out, nights, rate_per_night, total_amount, status)
+       VALUES ('BK-RAW-TEST', ?, 'Raw insert', ?, ?, 1, 1, 1, 'confirmed')`,
+      [room.id, `${d.addDays(base, 1)} 14:00:00`, `${d.addDays(base, 2)} 12:00:00`]);
+  } catch (e) { triggerBlocked = /DOUBLE_BOOKING/.test(e.sqlMessage || ''); }
+  check('DB trigger blocks raw overlapping INSERT', triggerBlocked);
+
+  // agent cannot see / edit another agent's booking
+  const raceWinner = race.find((r) => r.status === 201).body;
+  const otherAgent = raceWinner.agent_id === me.id ? agent2 : agent;
+  check("agent cannot open another agent's booking (404)", (await call(otherAgent, 'GET', `/bookings/${raceWinner.id}`)).status === 404);
+
+  // status flow + payments
+  check('agent cannot confirm (403)', (await call(agent, 'POST', `/bookings/${turnover.body.id}/status`, { status: 'confirmed' })).status === 403);
+  check('admin confirms agent booking', (await call(admin, 'POST', `/bookings/${turnover.body.id}/status`, { status: 'confirmed' })).body?.status === 'confirmed');
+  check('invalid transition rejected (409)', (await call(admin, 'POST', `/bookings/${turnover.body.id}/status`, { status: 'checked_out' })).status === 409);
+  const paid = await call(admin, 'POST', `/bookings/${first.body.id}/payments`, { amount: first.body.total_amount - 500, method: 'gcash' });
+  check('balance payment -> paid', paid.body?.payment_status === 'paid');
+  const cancelled = await call(admin, 'POST', `/bookings/${turnover.body.id}/status`, { status: 'cancelled' });
+  check('cancel releases the room', cancelled.body?.status === 'cancelled'
+    && (await mk(admin, d.addDays(base, 3), d.addDays(base, 5))).status === 201);
+
+  // date edit into a clash is rejected
+  const moved = await call(admin, 'PATCH', `/bookings/${first.body.id}`, { check_out: d.addDays(base, 4) });
+  check('extending into another booking rejected (409)', moved.status === 409);
+
+  // ---------- public site: search, booking hold, questions ----------
+  const pub = await call(null, 'GET', '/public/rooms');
+  check('public rooms list works without login', pub.status === 200 && pub.body.length > 0);
+  const srch = await call(null, 'GET', `/public/search?stay_type=22h&date=${base}&nights=1&guests=1`);
+  check('public search flags the booked room unavailable', srch.status === 200 && srch.body.rooms.find((r) => r.id === room.id)?.available === false, JSON.stringify(srch.body).slice(0, 200));
+  const guestReq = { room_id: room.id, guest_name: 'Online Guest', guest_phone: '09170000000', stay_type: '22h', nights: 1, guests: 1 };
+  const clash = await call(null, 'POST', '/public/bookings', { ...guestReq, date: base });
+  check('public booking for a taken night rejected (409)', clash.status === 409);
+  const holdDate = d.addDays(base, 30);
+  const hold = await call(null, 'POST', '/public/bookings', { ...guestReq, date: holdDate });
+  check('public booking request holds the room as pending (201)', hold.status === 201, JSON.stringify(hold.body));
+  check('staff cannot book over a guest hold (409)', (await mk(admin, holdDate, d.addDays(holdDate, 1))).status === 409);
+
+  const noDate = await call(null, 'POST', '/public/inquiries', { guest_name: 'Asker', guest_phone: '09170000000', notes: 'Do you allow pets?' });
+  check('public question without dates accepted (201)', noDate.status === 201, JSON.stringify(noDate.body));
+  check('question without dates cannot be converted (422)', (await call(admin, 'POST', `/inquiries/${noDate.body.id}/convert`, { room_id: room.id })).status === 422);
+
+  const inqDate = d.addDays(base, 20);
+  const inq = await call(null, 'POST', '/public/inquiries', { room_id: room.id, guest_name: 'Guest Inquiry', guest_phone: '09170000000', guests_count: 1, date: inqDate, notes: 'Is this room free?' });
+  check('public question with a date accepted (201)', inq.status === 201, JSON.stringify(inq.body));
+  const blocker = await mk(admin, inqDate, d.addDays(inqDate, 1), { status: 'confirmed' });
+  const conv1 = await call(admin, 'POST', `/inquiries/${inq.body.id}/convert`, {});
+  check('converting inquiry into a now-taken room rejected (409)', blocker.status === 201 && conv1.status === 409);
+  await call(admin, 'POST', `/bookings/${blocker.body.id}/status`, { status: 'cancelled' });
+  const conv2 = await call(admin, 'POST', `/inquiries/${inq.body.id}/convert`, {});
+  check('inquiry converts once the room is free', conv2.status === 201 && conv2.body?.source === 'inquiry');
+  check('agent cannot see inquiries (403)', (await call(agent, 'GET', '/inquiries')).status === 403);
+
+  // ---------- expenses ----------
+  const exp = await call(admin, 'POST', '/expenses', { category: 'utilities', subcategory: 'Water', expense_date: d.today(), amount: 1234.5, payment_method: 'gcash' });
+  check('admin logs expense', exp.status === 201);
+  check('admin edits expense', (await call(admin, 'PATCH', `/expenses/${exp.body.id}`, { amount: 1300 })).status === 200);
+  const sum = await call(owner, 'GET', `/expenses/summary?from=${d.startOfMonth(d.today())}&to=${d.today()}`);
+  check('expense summary has 3 required categories', ['salary', 'maintenance', 'utilities'].every((c) => sum.body.byCategory.some((x) => x.code === c)));
+  check('admin deletes expense', (await call(admin, 'DELETE', `/expenses/${exp.body.id}`)).status === 200);
+
+  // ---------- reports ----------
+  for (const period of ['daily', 'weekly', 'monthly', 'annual']) {
+    const r = await call(owner, 'GET', `/reports/sales?period=${period}`);
+    const t = r.body?.totals;
+    check(`${period} report: net = gross - expenses`, r.status === 200 && Math.abs(t.net - (t.gross - t.expenses)) < 0.01);
+  }
+  const annual = (await call(owner, 'GET', '/reports/sales?period=annual')).body;
+  check('annual report has 12 monthly buckets and agent breakdown', annual.trend.length === 12 && annual.byAgent.length > 0);
+  const ov = await call(agent, 'GET', '/reports/overview');
+  check('agent overview has no finance block', ov.status === 200 && !ov.body.finance && !!ov.body.mine);
+  check('owner overview has finance block', !!(await call(owner, 'GET', '/reports/overview')).body.finance);
+
+  // ---------- user management ----------
+  const uname = `agent_${Date.now().toString(36)}`;
+  const nu = await call(sa, 'POST', '/users', { full_name: 'Temp Agent', username: uname, email: `${uname}@sleephometel.test`, role: 'agent', password: 'TempPass123' });
+  check('superadmin creates agent', nu.status === 201);
+  await call(sa, 'PATCH', `/users/${nu.body.id}/status`, { is_active: false });
+  const deact = await call(null, 'POST', '/auth/login', { identifier: uname, password: 'TempPass123' });
+  check('deactivated user cannot sign in (403)', deact.status === 403);
+
+  // cleanup the test rows
+  await pool.query("DELETE FROM bookings WHERE guest_name IN ('Smoke Test', 'Guest Inquiry', 'Online Guest')");
+  await pool.query("DELETE FROM inquiries WHERE guest_name IN ('Guest Inquiry', 'Asker')");
+  await pool.query('DELETE FROM users WHERE id = ?', [nu.body.id]);
+
+  console.log(failures ? `\n${failures} check(s) FAILED` : '\nAll checks passed');
+  await pool.end();
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch(async (e) => { console.error(e); await pool.end(); process.exit(1); });
