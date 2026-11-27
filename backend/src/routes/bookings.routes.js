@@ -108,7 +108,7 @@ router.get('/', requirePermission('bookings.view_all', 'bookings.view_own'), ah(
        LEFT JOIN users ag ON ag.id = b.agent_id
        LEFT JOIN ${money} pm ON pm.booking_id = b.id
       ${whereSql}
-      ORDER BY b.check_in DESC
+      ORDER BY b.created_at DESC, b.id DESC
       LIMIT ? OFFSET ?`,
     [...params, limit, (page - 1) * limit],
   );

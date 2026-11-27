@@ -206,6 +206,10 @@ async function main() {
     const sum = all.body.data.filter((b) => ['confirmed', 'checked_in', 'checked_out'].includes(b.status))
       .reduce((s, b) => s + Number(b.total_amount), 0);
     check('ledger totals cover every page', Math.abs(Number(pages.body.totals.total_amount) - sum) < 0.01);
+    const early = await mk(admin, d.addDays(ci, 4), d.addDays(ci, 5), { status: 'confirmed' });
+    const top = await call(admin, 'GET', `/bookings?month=${ci.slice(0, 7)}&limit=5`);
+    check('newest booking is listed first', top.body.data[0]?.id === early.body?.id,
+      `top=${top.body.data[0]?.id} newest=${early.body?.id}`);
   }
 
   // ---------- sheet summary, deposits, target ----------
