@@ -81,3 +81,16 @@ export const EXPENSE_CATS = {
   salary: { label: 'Salary', color: '#8a6408', subs: ['Wages', 'Allowance'], ownerOnly: true },
   agent_commission: { label: 'Agent Commission', color: '#c9d1ee', subs: ['Commission release'], ownerOnly: true },
 };
+
+/* ---------- Spreadsheet-style helpers ---------- */
+export const stayShort = (b) => (b.stay_type === '12h' ? '12 HRS' : `${b.nights}N`);
+export const thisMonth = () => todayStr().slice(0, 7);
+export const monthLabel = (m) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+export const shiftMonthStr = (m, n) => {
+  const d = new Date(`${m}-01T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  return d.toISOString().slice(0, 7);
+};
+/** Same rule as the API's commissionState. */
+export const commissionState = (b) => (b.agent_fee == null ? 'Not set' : b.commission_released_at ? 'Released' : 'Unpaid');
+export const COMMISSION_TONE = { 'Not set': 'gray', Unpaid: 'amber', Released: 'green' };

@@ -2,30 +2,33 @@ import { useState } from 'react';
 import { Plus, Search } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { fmtDate, fmtShort, money, STATUS, stayLabel } from '../format';
+import { COMMISSION_TONE, commissionState, fmtShort, METHODS, money, STATUS, stayShort, thisMonth } from '../format';
 import BookingForm from '../components/BookingForm';
 import BookingDetail from '../components/BookingDetail';
-import { Empty, ErrorAlert, Loading, Pager, PaymentBadge, StatusBadge, useAsync } from '../components/ui';
+import MonthPicker from '../components/MonthPicker';
+import { Badge, Empty, ErrorAlert, Loading, Pager, StatusBadge, useAsync } from '../components/ui';
 
+/** Bookings ledger: the same columns as the Sleep Hometel spreadsheet. */
 export default function Bookings() {
   const { can, user } = useAuth();
-  const [filters, setFilters] = useState({ q: '', status: '', from: '', to: '' });
+  const [filters, setFilters] = useState({ q: '', status: '', month: thisMonth() });
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const [openId, setOpenId] = useState(null);
   const { data, loading, error, reload } = useAsync(
-    () => api('/bookings', { query: { ...filters, page, limit: 20 } }),
+    () => api('/bookings', { query: { ...filters, page, limit: 25 } }),
     [filters, page],
   );
-  const set = (k) => (e) => { setPage(1); setFilters((f) => ({ ...f, [k]: e.target.value })); };
+  const set = (k) => (v) => { setPage(1); setFilters((f) => ({ ...f, [k]: v })); };
   const own = !can('bookings.view_all');
+  const t = data?.totals;
 
   return (
     <>
       <div className="page-head">
         <div>
           <h1>{own ? 'My bookings' : 'Bookings'}</h1>
-          <p>{own ? `Bookings you created as ${user.full_name}.` : 'Every reservation across all rooms, agents and sources.'}</p>
+          <p>{own ? `Bookings you made or that are credited to you, ${user.full_name}.` : 'Every stay this month, with payments and agent commission, like the spreadsheet.'}</p>
         </div>
         {can('bookings.create') && (
           <button className="btn btn-primary" onClick={() => setCreating(true)}><Plus size={16} /> New booking</button>
@@ -35,45 +38,76 @@ export default function Bookings() {
       <div className="card">
         <div className="card-head">
           <div className="toolbar">
+            <MonthPicker value={filters.month} onChange={set('month')} />
             <div style={{ position: 'relative' }}>
               <Search size={15} style={{ position: 'absolute', left: 10, top: 11, color: 'var(--muted)' }} />
-              <input className="input" style={{ paddingLeft: 32, minWidth: 240 }} placeholder="Guest, reference, phone…" value={filters.q} onChange={set('q')} />
+              <input className="input" style={{ paddingLeft: 32, minWidth: 220 }} placeholder="Guest, reference, phone…" aria-label="Search bookings"
+                value={filters.q} onChange={(e) => set('q')(e.target.value)} />
             </div>
-            <select className="input" value={filters.status} onChange={set('status')}>
+            <select className="input" value={filters.status} onChange={(e) => set('status')(e.target.value)} aria-label="Status">
               <option value="">All statuses</option>
               {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
             </select>
-            <input type="date" className="input" value={filters.from} onChange={set('from')} title="Staying from" />
-            <input type="date" className="input" value={filters.to} onChange={set('to')} title="Staying until" />
           </div>
+          {data && <span className="muted small">{data.total} booking{data.total === 1 ? '' : 's'}</span>}
         </div>
         <ErrorAlert error={error} />
         {loading && !data ? <Loading /> : data?.data.length === 0 ? (
-          <Empty title="No bookings match">Try clearing the filters{can('bookings.create') ? ' or create a new booking' : ''}.</Empty>
+          <Empty title="No bookings this month">Try another month or clear the filters{can('bookings.create') ? ', or add a new booking' : ''}.</Empty>
         ) : data && (
           <>
             <div className="table-wrap">
-              <table className="table table-click">
+              <table className="table table-click" style={{ minWidth: 1480 }}>
                 <thead>
                   <tr>
-                    <th>Reference</th><th>Guest</th><th>Room</th><th>Stay</th><th>Status</th><th>Payment</th>
-                    {!own && <th>Agent</th>}<th className="right">Total</th>
+                    <th>Date</th><th className="sticky-col">Guest</th><th>Room</th><th className="right">Pax</th>
+                    <th>Check-in → out</th><th>Stay</th>
+                    <th className="right">Total</th><th className="right">Downpayment</th><th className="right">Walk-in</th><th className="right">Balance</th>
+                    <th>Mode</th><th>Agent</th><th className="right">Commission</th><th>Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {data.data.map((b) => (
-                    <tr key={b.id} onClick={() => setOpenId(b.id)}>
-                      <td><b>{b.reference}</b></td>
-                      <td>{b.guest_name}<div className="small muted">{b.guests_count} guest{b.guests_count > 1 ? 's' : ''}</div></td>
-                      <td>{b.room_code}<div className="small muted">{b.room_name}</div></td>
-                      <td>{fmtShort(b.check_in)} → {fmtDate(b.check_out)}<div className="small muted">{stayLabel(b)}{b.source === 'online' ? ' · online' : ''}</div></td>
-                      <td><StatusBadge status={b.status} /></td>
-                      <td><PaymentBadge status={b.payment_status} /></td>
-                      {!own && <td>{b.agent_name || <span className="muted">Direct</span>}</td>}
-                      <td className="right num"><b>{money(b.total_amount)}</b></td>
-                    </tr>
-                  ))}
+                  {data.data.map((b) => {
+                    const showFee = 'agent_fee' in b;
+                    const state = commissionState(b);
+                    return (
+                      <tr key={b.id} onClick={() => setOpenId(b.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpenId(b.id)}>
+                        <td className="date">{fmtShort(b.created_at)}</td>
+                        <td className="sticky-col"><span className="cell-main">{b.guest_name}</span><span className="cell-sub">{b.reference}</span></td>
+                        <td className="nowrap">{b.room_code}</td>
+                        <td className="right num">{b.guests_count}</td>
+                        <td className="date">{fmtShort(b.check_in)} → {fmtShort(b.check_out)}</td>
+                        <td className="nowrap">{stayShort(b)}</td>
+                        <td className="right num"><b>{money(b.total_amount)}</b></td>
+                        <td className="right num">{money(b.downpayment)}</td>
+                        <td className="right num">{money(b.walkin)}</td>
+                        <td className={`right num ${Number(b.balance) > 0 ? 'text-red' : 'muted'}`}>{Number(b.balance) > 0 ? money(b.balance) : '—'}</td>
+                        <td className="nowrap">{b.payment_mode ? METHODS[b.payment_mode] : <span className="muted">—</span>}</td>
+                        <td className="nowrap">{b.agent_name || <span className="muted">Walk-in</span>}</td>
+                        <td className="right num">
+                          {showFee && b.agent_fee != null
+                            ? <>{money(b.agent_fee)} <Badge tone={COMMISSION_TONE[state]}>{state}</Badge></>
+                            : <span className="muted">—</span>}
+                        </td>
+                        <td><StatusBadge status={b.status} /></td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
+                {t && (
+                  <tfoot>
+                    <tr>
+                      <td colSpan={6}>Total · {data.total} booking{data.total === 1 ? '' : 's'}</td>
+                      <td className="right num">{money(t.total_amount)}</td>
+                      <td className="right num">{money(t.downpayment)}</td>
+                      <td className="right num">{money(t.walkin)}</td>
+                      <td className={`right num ${Number(t.balance) > 0 ? 'text-red' : ''}`}>{money(t.balance)}</td>
+                      <td colSpan={2} />
+                      <td className="right num">{money(t.agent_fee)}</td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
             <Pager page={data.page} limit={data.limit} total={data.total} onPage={setPage} />

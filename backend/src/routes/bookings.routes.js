@@ -177,6 +177,12 @@ router.patch('/:id', requirePermission('bookings.update', 'bookings.update_own')
   const current = await loadScoped(req);
   const patch = sanitizeCommissionInput(req.user,
     parse(bookingSchema.omit({ status: true, amount_paid: true, payment_method: true, payment_reference: true }).partial(), req.body));
+  // Commission is usually set after the stay, so a commission-only change works on any booking status
+  if (Object.keys(patch).length === 1 && 'agent_fee' in patch) {
+    await pool.query('UPDATE bookings SET agent_fee = ? WHERE id = ?', [patch.agent_fee, current.id]);
+    audit(req, 'commission.set', 'booking', current.id, patch);
+    return res.json(hideCommission(req.user, await svc.getBooking(current.id)));
+  }
   if (!can(req.user, 'bookings.update')) {
     if (current.status !== 'pending') throw ApiError.forbidden('Only pending bookings can be edited by agents. Ask an admin.');
     delete patch.agent_id; delete patch.agent_name; delete patch.source; delete patch.rate_per_night; delete patch.total_amount;

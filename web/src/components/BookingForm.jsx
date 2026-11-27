@@ -14,7 +14,7 @@ export default function BookingForm({ booking, initial = {}, onClose, onSaved })
   const toast = useToast();
   const editing = !!booking;
   const [rooms, setRooms] = useState([]);
-  const [agents, setAgents] = useState([]);
+  const [agentNames, setAgentNames] = useState([]);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [avail, setAvail] = useState(null);
@@ -34,7 +34,8 @@ export default function BookingForm({ booking, initial = {}, onClose, onSaved })
     pets: booking?.pets ?? 0,
     status: 'confirmed',
     source: booking?.source ?? 'walk_in',
-    agent_id: booking?.agent_id ?? '',
+    agent_name: booking?.agent_name ?? '',
+    agent_fee: booking?.agent_fee ?? '',
     amount_paid: '',
     payment_method: 'cash',
     notes: booking?.notes ?? '',
@@ -43,10 +44,11 @@ export default function BookingForm({ booking, initial = {}, onClose, onSaved })
 
   const isAgent = user.role === 'agent';
   const canApprove = can('bookings.approve');
+  const canCommission = can('commissions.manage');
 
   useEffect(() => {
     api('/rooms').then(setRooms).catch(setError);
-    if (can('bookings.view_all')) api('/users/agents').then(setAgents).catch(() => {});
+    if (can('bookings.view_all')) api('/bookings/agent-names').then(setAgentNames).catch(() => {});
   }, [can]);
 
   const room = rooms.find((r) => String(r.id) === String(f.room_id));
@@ -93,7 +95,8 @@ export default function BookingForm({ booking, initial = {}, onClose, onSaved })
     };
     if (!isAgent) {
       body.source = f.source;
-      body.agent_id = f.agent_id ? Number(f.agent_id) : null;
+      body.agent_name = f.agent_name.trim() || null;
+      if (canCommission) body.agent_fee = !body.agent_name || f.agent_fee === '' ? null : Number(f.agent_fee);
     }
     if (!editing) {
       if (canApprove) body.status = f.status;
@@ -204,12 +207,19 @@ export default function BookingForm({ booking, initial = {}, onClose, onSaved })
                   {Object.entries(SOURCES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                 </select>
               </Field>
-              <Field label="Credit to agent (commission)">
-                <select className="input" value={f.agent_id} onChange={set('agent_id')}>
-                  <option value="">None / direct</option>
-                  {agents.map((a) => <option key={a.id} value={a.id}>{a.full_name}</option>)}
-                </select>
+              <Field label="Agent">
+                <input className="input" list="agent-names" value={f.agent_name} onChange={set('agent_name')} placeholder="e.g. MITCH (leave empty for walk-in)" maxLength={80} />
+                <datalist id="agent-names">{agentNames.map((n) => <option key={n} value={n} />)}</datalist>
               </Field>
+              {canCommission ? (
+                <Field label="Agent commission (₱)">
+                  <input type="number" className="input" min={0} step="0.01" value={f.agent_fee} onChange={set('agent_fee')} placeholder="Set by owner" disabled={!f.agent_name.trim()} />
+                </Field>
+              ) : (
+                <Field label="Agent commission">
+                  <input className="input" value={booking?.agent_fee != null ? money(booking.agent_fee) : 'Set by owner'} disabled readOnly />
+                </Field>
+              )}
             </>
           )}
 

@@ -182,6 +182,9 @@ async function main() {
     check('owner releases commission', !!(await call(owner, 'POST', `/bookings/${id}/commission-release`, { released: true })).body?.commission_released_at);
     const mine = await call(agent, 'GET', `/reports/my-commissions?month=${ci.slice(0, 7)}`);
     check('agent my-commissions counts the released fee', mine.status === 200 && mine.body.released >= 250 && mine.body.rows.some((r) => r.id === id));
+    const [[done]] = await pool.query("SELECT id FROM bookings WHERE status = 'checked_out' AND agent_name IS NOT NULL LIMIT 1");
+    const late = await call(owner, 'PATCH', `/bookings/${done.id}`, { agent_fee: 175 });
+    check('owner sets commission on a checked-out booking', late.status === 200 && Number(late.body?.agent_fee) === 175, JSON.stringify(late.body));
     const plain = await mk(admin, d.addDays(ci, 1), d.addDays(ci, 2), { status: 'confirmed', agent_name: 'MITCH' });
     check('unknown agent name kept as label', plain.body?.agent_id == null && plain.body?.agent_name === 'MITCH');
     const pages = await call(admin, 'GET', `/bookings?month=${ci.slice(0, 7)}&limit=1`);

@@ -353,3 +353,7 @@ button:disabled, .btn:disabled { cursor: not-allowed; }
 .discount-preview b { font-size: 14px; }
 .discount-preview s { color: var(--muted); }
 .discount-preview.off { background: var(--surface); border-color: var(--border); color: var(--muted); }
+
+/* Month stepper (Bookings, Expenses, Sales Report, agent dashboard) */
+.month-picker { display: inline-flex; align-items: center; gap: 10px; }
+.month-picker b { min-width: 92px; text-align: center; font-size: 15px; color: var(--ink-900); font-variant-numeric: tabular-nums; }
