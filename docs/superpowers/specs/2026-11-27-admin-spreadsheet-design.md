@@ -16,6 +16,8 @@ Roles, as the business runs:
   commission but cannot set or change it.
 - **Owner** decides each agent's commission per booking, releases salaries and agent commissions,
   sets the monthly sales target, and records bank deposits.
+- **Agent** (with a login) sees their number of bookings and tracks their commission: amount per
+  booking and whether the owner has released it. Never sees other agents' bookings or commissions.
 
 ## Goals
 
@@ -56,6 +58,10 @@ Only A serves the goal; B undoes what the app is for and C changes nothing day t
 - `bookings.agent_name VARCHAR(80) NULL`: free-text agent label (MITCH, GAB…). Shown agent =
   agent user's name if `agent_id` is set, else `agent_name`. Form suggests names already used.
 - `bookings.agent_fee DECIMAL(12,2) NULL`: commission in pesos for this booking. NULL = not yet set.
+- `bookings.commission_released_at DATETIME NULL`: set when the owner marks the commission paid.
+  Commission state shown everywhere: *Not set* (fee NULL) · *Unpaid* · *Released*.
+- When admin types an agent name that matches an active agent user, the booking stores `agent_id`
+  (so the agent can see it); otherwise only `agent_name`.
 - `bank_deposits (id, deposit_date DATE, amount DECIMAL(12,2) > 0, notes, recorded_by, created_at)`.
 - Setting `monthly_target_sales` (default `210000`).
 - Expense categories become: `general` General, `food` Food, `utilities` Bills & Utilities,
@@ -72,8 +78,11 @@ Only A serves the goal; B undoes what the app is for and C changes nothing day t
 - New `commissions.manage` (owner; superadmin via `*`): set `agent_fee`; create/edit/delete expenses
   in `salary` and `agent_commission`; record bank deposits; edit the sales target.
 - Admin loses `rooms.manage` (Rooms & Rates becomes owner-only). Admin keeps `rooms.view`.
-- `agent_fee` is returned to anyone with `bookings.view_all` (admin, owner). Agents never receive it.
-- API ignores `agent_fee` from callers without `commissions.manage`; admin sees it read-only.
+- `agent_fee` / `commission_released_at` are returned to anyone with `bookings.view_all` (admin,
+  owner) and to an agent only on bookings where `agent_id` is that agent.
+- API ignores `agent_fee` from callers without `commissions.manage`; admin and agent see it
+  read-only. Owner marks a commission released / unreleased via
+  `POST /api/bookings/:id/commission-release {released: boolean}`.
 - Admins get a 403 with a clear message if they try a salary/commission expense.
 
 ### Sheet math (per selected month, bookings by check-in date, active/revenue statuses)
@@ -118,6 +127,10 @@ revenue-vs-expenses chart and agent table (agent table now sums `agent_fee`). Ow
 Agent Incentive Expense total card. Form: Date, Category, Particulars, Amount. Salary and Agent
 Commission appear in the category list only for owners.
 
+**Agent dashboard**: month picker; three cards: My bookings (count), Commission earned (Σ fee set),
+Released / Unpaid (Σ by state). Below, "My commissions" table: Date · Guest · Room · Stay · Total ·
+Commission · State. Agents' Bookings page shows the Commission column for their own rows only.
+
 **Tables (Bookings, Inquiries, Availability)**: shared table styling: row height ≥ 52px, cell padding
 14px × 16px, header 12px uppercase muted on a tinted band, zebra off / hover tint on, fixed column
 widths via `<colgroup>`, `white-space: nowrap` on dates and money, secondary info on a second line in
@@ -133,7 +146,9 @@ rows with consistent padding. Existing navy/gold theme and Inter are kept.
 
 ## Calls made without asking (check these)
 
-- Agent is a typed name, no login needed (agent logins still work).
+- Agent is a typed name, no login needed; but only agents with a login can see their own bookings
+  and commission.
+- "Track commission" = per-booking Released / Unpaid flag set by the owner.
 - Months group bookings by **check-in** date, not entry date.
 - Cash on Hand = Cash Less Expenses − bank deposits recorded by the owner.
 - One sales target value for every month, edited by the owner.

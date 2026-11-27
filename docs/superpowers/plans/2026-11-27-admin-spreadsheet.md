@@ -18,7 +18,8 @@
 - Setting key `monthly_target_sales`, default `'210000'`.
 - Month grouping = booking `check_in` in `[YYYY-MM-01, next month)`, statuses `confirmed`, `checked_in`, `checked_out` (`REVENUE_STATUSES`).
 - Invariant: Total Sales = Total Cash Collected + Balance Receivable.
-- `agent_fee` is never sent to a caller without `bookings.view_all`; it's only written by callers with `commissions.manage`.
+- `agent_fee` and `commission_released_at` are sent only to callers with `bookings.view_all`, or to an agent on bookings whose `agent_id` is that agent. They are only written by callers with `commissions.manage`.
+- Commission state labels, exact: `Not set` (fee null), `Unpaid` (fee set, not released), `Released`.
 - `db:migrate` stays destructive; existing DBs use the new non-destructive `npm run db:upgrade`, which must be safe to run twice.
 - Keep the navy/gold theme tokens in `web/src/theme.css` and Inter. No emoji icons (lucide only).
 - Table spec: row min-height 52px, cell padding `14px 16px`, header 12px uppercase muted on a tinted band, hover tint, `nowrap` on dates and money, secondary line muted 13px.
@@ -27,7 +28,7 @@
 ## Review Focus
 
 1. Refund on a month's booking: collected must go down (refunds are subtracted from Walk-in) and Balance rises, so the invariant still holds. Test in Task 4.
-2. Admin sends `agent_fee` in a booking POST/PATCH: silently dropped, existing fee unchanged. An agent's GET never has `agent_fee`. Test in Task 2.
+2. Admin or agent sends `agent_fee` in a booking POST/PATCH: silently dropped, existing fee unchanged. Agent A's list or GET never shows `agent_fee` on a booking credited to agent B, or on one A merely *booked* for a walk-in with another agent credited. Test in Task 2.
 3. Month with no bookings/expenses: every box is 0 and target % is 0 (no NaN or divide-by-zero). Test in Task 4.
 4. Admin edits an existing salary expense, or changes a general expense's category to `salary`: 403 with message "Only the owner can record salary and agent commission." Admin can still *see* those rows. Test in Task 3.
 5. `db:upgrade` run twice on the same DB: second run succeeds with no changes. Verified in Task 1.
@@ -44,7 +45,7 @@
 - Test: `backend/test/upgrade.test.js`
 
 **Interfaces:**
-- Produces: columns `bookings.agent_name VARCHAR(80) NULL` (after `agent_id`) and `bookings.agent_fee DECIMAL(12,2) NULL`; table `bank_deposits(id INT UNSIGNED PK AI, deposit_date DATE NOT NULL, amount DECIMAL(12,2) NOT NULL CHECK (amount > 0), notes VARCHAR(255) NULL, recorded_by INT UNSIGNED NULL FK users ON DELETE SET NULL, created_at TIMESTAMP, INDEX(deposit_date))`; categories and permissions as in Global Constraints.
+- Produces: columns `bookings.agent_name VARCHAR(80) NULL` (after `agent_id`), `bookings.agent_fee DECIMAL(12,2) NULL` and `bookings.commission_released_at DATETIME NULL` (upgrade step name `bookings.commission_released_at`; add it to the test's list); table `bank_deposits(id INT UNSIGNED PK AI, deposit_date DATE NOT NULL, amount DECIMAL(12,2) NOT NULL CHECK (amount > 0), notes VARCHAR(255) NULL, recorded_by INT UNSIGNED NULL FK users ON DELETE SET NULL, created_at TIMESTAMP, INDEX(deposit_date))`; categories and permissions as in Global Constraints.
 - Produces: `upgrade.js` exports `STEPS: Array<{ name: string, check: string, sql: string[] }>`. `check` is a `SELECT COUNT(*) AS n …` against `information_schema` (or a data query) returning `n > 0` when the step is already applied.
 
 - [ ] **Step 1: Write the failing test** `backend/test/upgrade.test.js`
@@ -76,7 +77,11 @@ test('upgrade has a guarded step for every schema change', () => {
 
 **Interfaces:**
 - Produces: `sanitizeCommissionInput(user, data) -> data` removes `agent_fee` unless `can(user,'commissions.manage')`.
-- Produces: `hideCommission(user, booking) -> booking` returns a copy without `agent_fee` unless `can(user,'bookings.view_all')`. Apply it to every booking JSON response (list rows, GET, POST, PATCH, status, payments).
+- Produces: `hideCommission(user, booking) -> booking` returns a copy without `agent_fee` and `commission_released_at` unless `can(user,'bookings.view_all')` or `booking.agent_id === user.id`. Apply it to every booking JSON response (list rows, GET, POST, PATCH, status, payments). List `totals.agent_fee` for an own-only caller sums only rows where `agent_id = user.id`.
+- Produces: `commissionState(booking) -> 'Not set' | 'Unpaid' | 'Released'` (same module; the web gets a mirrored copy in `format.js`).
+- Produces: `POST /api/bookings/:id/commission-release { released: boolean }` requires `commissions.manage`, sets or clears `commission_released_at`, returns 422 "Set the commission first." when `agent_fee` is null, and is audited.
+- Produces: `GET /api/reports/my-commissions?month=YYYY-MM` requires `bookings.view_own` and returns `{ month, label, bookings, earned, released, unpaid, rows: [{ id, created_at, guest_name, room_code, stay_type, nights, total_amount, agent_fee, commission_released_at, status }] }`, covering only `agent_id = me` with revenue statuses and check-in in the month.
+- Agent-name resolution: on create/update, if `agent_name` case-insensitively equals an active user with role `agent`, set `agent_id` to that user and `agent_name` to null.
 - Produces: `GET /api/bookings?month=YYYY-MM&q=&status=&page=&limit=` returns rows with `agent_name`, `agent_fee` (when visible), `downpayment`, `walkin`, `balance` (= total − amount_paid), `payment_mode` (method of latest payment or null), and `totals: { total_amount, downpayment, walkin, balance, agent_fee }` across all matching rows, not just the page. `downpayment` = SUM of payments kind `down_payment`; `walkin` = SUM of kinds `full`,`balance`,`refund` (refunds are negative).
 
 - [ ] **Step 1: Write failing tests**
@@ -89,16 +94,24 @@ test('only the owner may set agent_fee', () => {
   assert.equal(sanitizeCommissionInput(admin, { agent_fee: 300, guest_name: 'X' }).agent_fee, undefined);
   assert.equal(sanitizeCommissionInput(owner, { agent_fee: 300 }).agent_fee, 300);
 });
-test('admin sees commission, agent does not', () => {
+test('admin sees commission; agent sees only their own', () => {
+  const agent = { id: 7, permissions: ['bookings.view_own'] };
   assert.equal(hideCommission(admin, { id: 1, agent_fee: 300 }).agent_fee, 300);
-  assert.ok(!('agent_fee' in hideCommission(agent, { id: 1, agent_fee: 300 })));
+  assert.equal(hideCommission(agent, { id: 1, agent_id: 7, agent_fee: 300 }).agent_fee, 300);
+  assert.ok(!('agent_fee' in hideCommission(agent, { id: 2, agent_id: 9, agent_fee: 300, booked_by_user_id: 7 })));
+  assert.equal(sanitizeCommissionInput(agent, { agent_fee: 1 }).agent_fee, undefined);
+});
+test('commission state labels', () => {
+  assert.equal(commissionState({ agent_fee: null }), 'Not set');
+  assert.equal(commissionState({ agent_fee: 200, commission_released_at: null }), 'Unpaid');
+  assert.equal(commissionState({ agent_fee: 200, commission_released_at: '2026-11-20 10:00:00' }), 'Released');
 });
 ```
 
 - [ ] **Step 2: Run** `npm test`. Expected: FAIL (module missing).
 - [ ] **Step 3: Implement** `commission.js` using `can` from `middleware/auth`, then wire it into the routes and service. `updateBooking` only writes `agent_fee` when the key is present in `patch`.
 - [ ] **Step 4: Run** `npm test`. Expected: PASS.
-- [ ] **Step 5: Add smoke checks** to `backend/src/scripts/smoke.js`: admin POST with `agent_fee: 999` leads to GET as owner showing `agent_fee` null; owner PATCH `agent_fee: 250` leads to admin GET showing 250; agent GET of own booking has no `agent_fee` key; list `?month=` returns `totals.total_amount` equal to the sum over all pages.
+- [ ] **Step 5: Add smoke checks** to `backend/src/scripts/smoke.js`: admin POST with `agent_fee: 999` leads to GET as owner showing `agent_fee` null; owner PATCH `agent_fee: 250` leads to admin GET showing 250 and the credited agent's GET showing 250; a different agent cannot see it; admin POST `/commission-release` returns 403; owner release then `/reports/my-commissions` as that agent shows `released` including 250; admin typing the agent's full name as `agent_name` stores `agent_id`; list `?month=` returns `totals.total_amount` equal to the sum over all pages.
 - [ ] **Step 6: Commit** `feat(api): owner-set agent commission per booking, ledger columns`
 
 ### Task 3: Expense categories and owner-only rules
@@ -203,10 +216,10 @@ test('empty month is all zeros', () => {
 **Interfaces:**
 - Consumes: Task 2 list response (`totals`, `downpayment`, `walkin`, `balance`, `payment_mode`, `agent_fee`), `GET /api/bookings/agent-names`.
 
-- [ ] **Step 1: Bookings table.** Toolbar: MonthPicker (default current month), search, status select. Columns in order: Date (created, `fmtShort`) · Guest (sticky) · Room · Pax · Check-in → Check-out · Stay · Total · Downpayment · Walk-in · Balance · Mode · Agent · Commission · Status. Balance > 0 renders in `var(--red)` with weight 600. Commission shows `—` when null and is hidden entirely for agents. A `<tfoot>` row holds `totals`. Row click opens detail.
+- [ ] **Step 1: Bookings table.** Toolbar: MonthPicker (default current month), search, status select. Columns in order: Date (created, `fmtShort`) · Guest (sticky) · Room · Pax · Check-in → Check-out · Stay · Total · Downpayment · Walk-in · Balance · Mode · Agent · Commission · Status. Balance > 0 renders in `var(--red)` with weight 600. Commission shows the amount plus a small state badge (`Unpaid` amber, `Released` green), or `—` when not set. Agents see the column with values on their own credited rows and `—` on rows they booked for someone else. A `<tfoot>` row holds `totals`. Row click opens detail.
 - [ ] **Step 2: Form.** Replace the agent `<select>` for non-agents with an input plus `<datalist>` from `/bookings/agent-names`. Picking an existing agent user's name sends `agent_id`; otherwise it sends `agent_name`. Show a "Commission (₱)" input only when `can('commissions.manage')`.
-- [ ] **Step 3: Detail.** Show "Agent" and "Commission" rows. Owner gets an inline edit (PATCH `{agent_fee}`); admin sees the value read-only, with "Set by owner" in muted text when null.
-- [ ] **Step 4:** Run `npm run build`. Expected: success. Manual check: as admin, create a walk-in with agent "MITCH" and it shows in the list with Commission `—`; as owner set ₱200, then admin sees ₱200 and cannot edit; as agent, no Commission column.
+- [ ] **Step 3: Detail.** Show "Agent" and "Commission" rows with the state badge. Owner gets an inline edit (PATCH `{agent_fee}`) and a "Mark released" / "Undo release" button; admin and the credited agent see it read-only, with "Set by owner" in muted text when null.
+- [ ] **Step 4:** Run `npm run build`. Expected: success. Manual check: as admin, create a walk-in with agent "MITCH" and it shows in the list with Commission `—`; as owner set ₱200 and it shows `Unpaid`, then admin sees ₱200 and cannot edit; the owner marks it released and it shows `Released`; a seeded agent login sees its own commissions only.
 - [ ] **Step 5: Commit** `feat(web): spreadsheet-style bookings ledger with owner commission`
 
 ### Task 8: Expenses page
@@ -228,7 +241,9 @@ test('empty month is all zeros', () => {
 - Modify: `web/src/pages/Reports.jsx`
 - Create: `web/src/components/SheetSummary.jsx`
 - Modify: `web/src/theme.css` (summary tile tones: `.tile-sales` gold-100, `.tile-pay` purple-50, `.tile-cash` green-bg, `.tile-recv` red-bg, `.tile-target` red text; all text ≥ 4.5:1)
-- Modify: `web/src/pages/Dashboard.jsx` (for finance users, swap the gross/expenses/net stack for compact Total Sales / Cash Collected / Balance / Cash on Hand from `/reports/summary`)
+- Modify: `web/src/pages/Dashboard.jsx` (for finance users, swap the gross/expenses/net stack for compact Total Sales / Cash Collected / Balance / Cash on Hand from `/reports/summary`; for agents, replace the `data.mine` block with the agent view below)
+
+- [ ] **Step 0: Agent dashboard.** When `user.role === 'agent'`: MonthPicker, then three Stats from `/reports/my-commissions` (My bookings = `bookings`; Commission earned = `earned`; Released / Unpaid with `released` as the value and `Unpaid ₱x` as the sub), then a "My commissions" table: Date · Guest · Room · Stay · Total · Commission · State. Rows open BookingDetail. Empty state: "No bookings credited to you this month."
 
 **Interfaces:**
 - Consumes: Task 4 `/reports/summary`, `/reports/deposits`, `/reports/target`; `MonthPicker`.
