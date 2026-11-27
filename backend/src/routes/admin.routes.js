@@ -5,7 +5,6 @@ const { pool } = require('../config/db');
 const { ah, parse } = require('../utils/http');
 const { authenticate, requirePermission } = require('../middleware/auth');
 const { audit } = require('../services/audit');
-const { qrSvg, lanAddresses } = require('../services/qr');
 
 router.use(authenticate);
 
@@ -24,19 +23,6 @@ router.put('/settings', requirePermission('settings.manage'), ah(async (req, res
   }
   audit(req, 'settings.update', 'settings', null, body);
   res.json({ ok: true });
-}));
-
-/** GET /api/admin/qr/network: this computer's Wi-Fi addresses, for building the guest link. */
-router.get('/qr/network', requirePermission('dashboard.view'), ah(async (_req, res) => {
-  res.json({ addresses: lanAddresses() });
-}));
-
-/** GET /api/admin/qr?text=http://...: QR code SVG for a guest link. */
-router.get('/qr', requirePermission('dashboard.view'), ah(async (req, res) => {
-  const { text } = parse(z.object({
-    text: z.string().trim().max(500).regex(/^https?:\/\/\S+$/i, 'Enter a link that starts with http:// or https://'),
-  }), req.query);
-  res.json({ text, ...qrSvg(text) });
 }));
 
 /** GET /api/admin/audit-logs?q=&entity=&user_id=&page= */

@@ -31,6 +31,7 @@ cp .env.example .env          # set DB_HOST / DB_PORT / DB_USER / DB_PASSWORD / 
 npm install
 npm run db:migrate            # creates the "bookease" database, tables and triggers (drops existing tables!)
 npm run db:seed               # demo users, 6 rooms with photos, ~14 months of bookings/expenses
+npm run db:upgrade            # existing database: add new columns/tables WITHOUT deleting data (safe to re-run)
 npm run dev                   # http://localhost:4000/api
 ```
 
