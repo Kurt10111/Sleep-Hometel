@@ -1,125 +1,72 @@
 import { useState } from 'react';
-import { ChevronLeft, ChevronRight, Receipt, TrendingUp, Wallet, Banknote } from 'lucide-react';
+import { Landmark, Target, Trash2 } from 'lucide-react';
 import { api } from '../api';
-import { addDays, money, todayStr } from '../format';
+import { useAuth } from '../auth';
+import { fmtDate, money, thisMonth, todayStr } from '../format';
 import { ExpenseDonut, RevenueChart } from '../components/Charts';
-import { ErrorAlert, Loading, Stat, useAsync } from '../components/ui';
+import MonthPicker from '../components/MonthPicker';
+import SheetSummary from '../components/SheetSummary';
+import { ErrorAlert, Field, Loading, Modal, useAsync, useToast } from '../components/ui';
 
-const PERIODS = [
-  { key: 'daily', label: 'Daily', step: (d, n) => addDays(d, n) },
-  { key: 'weekly', label: 'Weekly', step: (d, n) => addDays(d, 7 * n) },
-  { key: 'monthly', label: 'Monthly', step: (d, n) => shiftMonth(d, n) },
-  { key: 'annual', label: 'Annual', step: (d, n) => shiftMonth(d, 12 * n) },
-];
-function shiftMonth(d, n) {
-  const x = new Date(`${d.slice(0, 7)}-01T00:00:00Z`);
-  x.setUTCMonth(x.getUTCMonth() + n);
-  return x.toISOString().slice(0, 10);
-}
-
+/** Sales Report: the spreadsheet's summary for a month, then trend, agents and expenses. */
 export default function Reports() {
-  const [period, setPeriod] = useState('monthly');
-  const [date, setDate] = useState(todayStr());
-  const { data, loading, error } = useAsync(() => api('/reports/sales', { query: { period, date } }), [period, date]);
-  const p = PERIODS.find((x) => x.key === period);
-  const t = data?.totals;
+  const { can } = useAuth();
+  const owner = can('commissions.manage');
+  const [month, setMonth] = useState(thisMonth());
+  const [modal, setModal] = useState(null); // 'deposit' | 'target'
+  const summary = useAsync(() => api('/reports/summary', { query: { month } }), [month]);
+  const sales = useAsync(() => api('/reports/sales', { query: { period: 'monthly', date: `${month}-01` } }), [month]);
+  const reload = () => { summary.reload(); sales.reload(); };
 
   return (
     <div className="stack" style={{ gap: 20 }}>
       <div className="page-head" style={{ marginBottom: 0 }}>
         <div>
-          <h1>Sales & profit</h1>
-          <p>Gross sales are counted on check-in date for confirmed, checked-in and completed stays.</p>
+          <h1>Sales report</h1>
+          <p>Stays are counted in the month they check in. Total sales = cash collected + balance receivable.</p>
         </div>
-        <div className="period-controls">
-          <div className="segmented">
-            {PERIODS.map((x) => <button key={x.key} className={period === x.key ? 'active' : ''} onClick={() => setPeriod(x.key)}>{x.label}</button>)}
-          </div>
-          <div className="period-nav">
-            <button className="btn btn-secondary icon-btn" onClick={() => setDate(p.step(date, -1))} aria-label="Previous period"><ChevronLeft size={16} /></button>
-            <b>{data?.range.label || '…'}</b>
-            <button className="btn btn-secondary icon-btn" onClick={() => setDate(p.step(date, 1))} aria-label="Next period"><ChevronRight size={16} /></button>
-          </div>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          <MonthPicker value={month} onChange={setMonth} />
+          {owner && (
+            <>
+              <button className="btn btn-secondary" onClick={() => setModal('deposit')}><Landmark size={16} /> Bank deposits</button>
+              <button className="btn btn-secondary" onClick={() => setModal('target')}><Target size={16} /> Edit target</button>
+            </>
+          )}
         </div>
       </div>
-      <ErrorAlert error={error} />
-      {loading && !data ? <Loading /> : t && (
-        <>
-          <div className="grid grid-4">
-            <Stat icon={TrendingUp} label="Gross sales" value={money(t.gross)} sub={`${t.bookings} booking${t.bookings === 1 ? '' : 's'}`} />
-            <Stat icon={Receipt} label="Expenses" value={money(t.expenses)} accent="red" />
-            <Stat icon={Wallet} label="Net profit" value={money(t.net)} sub={`${(t.margin * 100).toFixed(1)}% margin`} accent={t.net >= 0 ? 'green' : 'red'} />
-            <Stat icon={Banknote} label="Cash collected" value={money(t.collected)} sub={`Agent commissions ${money(t.commissions)}`} accent="amber" />
-          </div>
+      <ErrorAlert error={summary.error || sales.error} />
+      {summary.loading && !summary.data ? <Loading /> : summary.data && <SheetSummary data={summary.data} />}
 
+      {sales.data && (
+        <>
           <div className="grid grid-2-1">
             <div className="card">
-              <div className="card-head"><h3>Revenue vs. expenses</h3><span className="small muted">Trend ending {data.range.label}</span></div>
-              <div className="card-body"><RevenueChart data={data.trend} /></div>
+              <div className="card-head"><h3>Sales vs. expenses</h3><span className="small muted">12 months ending {sales.data.range.label}</span></div>
+              <div className="card-body"><RevenueChart data={sales.data.trend} /></div>
             </div>
             <div className="card">
               <div className="card-head"><h3>Expenses by category</h3></div>
-              <div className="card-body"><ExpenseDonut data={data.byCategory} /></div>
-            </div>
-          </div>
-
-          <div className="grid grid-2">
-            <div className="card">
-              <div className="card-head"><h3>Bookings by agent</h3></div>
-              <div className="table-wrap">
-                <table className="table">
-                  <thead><tr><th>Agent</th><th className="right">Bookings</th><th className="right">Nights</th><th className="right">Gross</th><th className="right">Commission</th></tr></thead>
-                  <tbody>
-                    {data.byAgent.length === 0 && <tr><td colSpan={5} className="muted">No bookings in this period.</td></tr>}
-                    {data.byAgent.map((a) => (
-                      <tr key={a.agent_id ?? 'direct'}>
-                        <td>{a.agent_name}{a.agent_id && <div className="small muted">{Number(a.commission_rate)}% rate</div>}</td>
-                        <td className="right num">{a.bookings}</td>
-                        <td className="right num">{a.nights}</td>
-                        <td className="right num"><b>{money(a.gross)}</b></td>
-                        <td className="right num">{money(a.commission)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-            <div className="card">
-              <div className="card-head"><h3>Sales by room</h3></div>
-              <div className="table-wrap">
-                <table className="table">
-                  <thead><tr><th>Room</th><th className="right">Bookings</th><th className="right">Gross</th><th style={{ width: '35%' }}>Share</th></tr></thead>
-                  <tbody>
-                    {data.byRoom.map((r) => (
-                      <tr key={r.code}>
-                        <td><b>{r.code}</b> <span className="muted">{r.name}</span></td>
-                        <td className="right num">{r.bookings}</td>
-                        <td className="right num">{money(r.gross)}</td>
-                        <td>
-                          <div style={{ height: 8, background: 'var(--purple-100)', borderRadius: 4 }}>
-                            <div style={{ height: 8, borderRadius: 4, background: 'var(--purple-600)', width: `${t.gross ? (r.gross / t.gross) * 100 : 0}%` }} />
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <div className="card-body"><ExpenseDonut data={sales.data.byCategory} /></div>
             </div>
           </div>
 
           <div className="card">
-            <div className="card-head"><h3>Period breakdown</h3></div>
+            <div className="card-head"><h3>Bookings by agent</h3><span className="small muted">Commission is set per booking by the owner</span></div>
             <div className="table-wrap">
-              <table className="table">
-                <thead><tr><th>Period</th><th className="right">Gross sales</th><th className="right">Expenses</th><th className="right">Net profit</th></tr></thead>
+              <table className="table" style={{ minWidth: 640 }}>
+                <thead>
+                  <tr><th>Agent</th><th className="right">Bookings</th><th className="right">Sales</th><th className="right">Commission</th><th className="right">Released</th></tr>
+                </thead>
                 <tbody>
-                  {[...data.trend].reverse().map((r) => (
-                    <tr key={r.start}>
-                      <td>{r.label}</td>
-                      <td className="right num">{money(r.gross)}</td>
-                      <td className="right num">{money(r.expenses)}</td>
-                      <td className="right num" style={{ color: r.net < 0 ? 'var(--red)' : 'var(--ink-900)', fontWeight: 600 }}>{money(r.net)}</td>
+                  {sales.data.byAgent.length === 0 && <tr><td colSpan={5} className="muted">No bookings this month.</td></tr>}
+                  {sales.data.byAgent.map((a) => (
+                    <tr key={a.agent_name}>
+                      <td className="cell-main">{a.agent_name}</td>
+                      <td className="right num">{a.bookings}</td>
+                      <td className="right num"><b>{money(a.gross)}</b></td>
+                      <td className="right num">{money(a.commission)}</td>
+                      <td className="right num">{money(a.released)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -128,6 +75,82 @@ export default function Reports() {
           </div>
         </>
       )}
+
+      {modal === 'deposit' && <DepositsModal month={month} onClose={() => setModal(null)} onChanged={reload} />}
+      {modal === 'target' && <TargetModal current={summary.data?.target_sales} onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); }} />}
     </div>
+  );
+}
+
+function DepositsModal({ month, onClose, onChanged }) {
+  const toast = useToast();
+  const list = useAsync(() => api('/reports/deposits', { query: { month } }), [month]);
+  const [f, setF] = useState({ deposit_date: todayStr(), amount: '', notes: '' });
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const add = async (e) => {
+    e.preventDefault();
+    setBusy(true); setError(null);
+    try {
+      await api('/reports/deposits', { method: 'POST', body: { ...f, amount: Number(f.amount) } });
+      toast('Deposit recorded');
+      setF({ ...f, amount: '', notes: '' });
+      list.reload(); onChanged();
+    } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+  const remove = async (dep) => {
+    if (!window.confirm(`Delete the ${money(dep.amount)} deposit from ${fmtDate(dep.deposit_date)}?`)) return;
+    try { await api(`/reports/deposits/${dep.id}`, { method: 'DELETE' }); list.reload(); onChanged(); } catch (err) { setError(err); }
+  };
+
+  return (
+    <Modal title="Bank deposits" onClose={onClose} footer={<button className="btn btn-secondary" onClick={onClose}>Done</button>}>
+      <div className="stack">
+        <p className="muted">Cash you put in the bank. It moves from Cash on hand to Cash in bank.</p>
+        <ErrorAlert error={error} />
+        <form className="form-grid" onSubmit={add}>
+          <Field label="Date"><input type="date" className="input" value={f.deposit_date} onChange={(e) => setF({ ...f, deposit_date: e.target.value })} required /></Field>
+          <Field label="Amount (₱)"><input type="number" min="0.01" step="0.01" className="input" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} required /></Field>
+          <Field label="Notes" className="span-2"><input className="input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} maxLength={255} /></Field>
+          <div className="span-2"><button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Record deposit'}</button></div>
+        </form>
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Date</th><th>Notes</th><th className="right">Amount</th><th /></tr></thead>
+            <tbody>
+              {list.data?.length === 0 && <tr><td colSpan={4} className="muted">No deposits this month.</td></tr>}
+              {list.data?.map((dep) => (
+                <tr key={dep.id}>
+                  <td className="date">{fmtDate(dep.deposit_date)}</td>
+                  <td>{dep.notes || <span className="muted">—</span>}</td>
+                  <td className="right num"><b>{money(dep.amount)}</b></td>
+                  <td><div className="actions"><button className="btn btn-ghost icon-btn btn-sm" onClick={() => remove(dep)} aria-label="Delete deposit"><Trash2 size={15} /></button></div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function TargetModal({ current, onClose, onSaved }) {
+  const toast = useToast();
+  const [amount, setAmount] = useState(current ?? '');
+  const [error, setError] = useState(null);
+  const submit = async (e) => {
+    e.preventDefault();
+    try { await api('/reports/target', { method: 'PUT', body: { amount: Number(amount) } }); toast('Target saved'); onSaved(); } catch (err) { setError(err); }
+  };
+  return (
+    <Modal title="Monthly sales target" onClose={onClose}
+      footer={<><button className="btn btn-secondary" onClick={onClose}>Cancel</button><button className="btn btn-primary" form="target-form">Save target</button></>}>
+      <form id="target-form" className="stack" onSubmit={submit}>
+        <ErrorAlert error={error} />
+        <Field label="Target sales per month (₱)"><input type="number" min="0" step="1" className="input" value={amount} onChange={(e) => setAmount(e.target.value)} required /></Field>
+      </form>
+    </Modal>
   );
 }

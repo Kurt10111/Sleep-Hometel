@@ -3,11 +3,12 @@ import { Link } from 'react-router-dom';
 import { BedDouble, CalendarClock, DoorOpen, Hourglass, Inbox, LogIn, LogOut, Plus, Receipt, TrendingUp, Wallet } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { fmtDate, fmtShort, money } from '../format';
+import { COMMISSION_TONE, commissionState, fmtDate, fmtShort, money, stayShort, thisMonth } from '../format';
+import MonthPicker from '../components/MonthPicker';
 import { NetTrendChart } from '../components/Charts';
 import BookingForm from '../components/BookingForm';
 import BookingDetail from '../components/BookingDetail';
-import { Empty, ErrorAlert, Loading, Stat, StatusBadge, useAsync } from '../components/ui';
+import { Badge, Empty, ErrorAlert, Loading, Stat, StatusBadge, useAsync } from '../components/ui';
 
 const GREETING = {
   superadmin: 'Full system overview: operations, finances and accounts.',
@@ -16,11 +17,64 @@ const GREETING = {
   agent: 'Check availability, book your clients and track your bookings.',
 };
 
+/** Agent view: number of credited bookings and commission per month (Released / Unpaid). */
+function AgentCommissions({ onOpen }) {
+  const [month, setMonth] = useState(thisMonth());
+  const { data, loading, error } = useAsync(() => api('/reports/my-commissions', { query: { month } }), [month]);
+  return (
+    <div className="stack" style={{ gap: 16 }}>
+      <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <h2 style={{ fontSize: 18 }}>My commissions</h2>
+        <MonthPicker value={month} onChange={setMonth} />
+      </div>
+      <ErrorAlert error={error} />
+      {loading && !data ? <Loading /> : data && (
+        <>
+          <div className="grid grid-3">
+            <Stat icon={CalendarClock} label={`My bookings · ${data.label}`} value={data.bookings} sub="Confirmed or completed stays" />
+            <Stat icon={BedDouble} label="Commission earned" value={money(data.earned)} sub="Amounts set by the owner" />
+            <Stat icon={Wallet} label="Released" value={money(data.released)} sub={`Unpaid ${money(data.unpaid)}`} accent="green" />
+          </div>
+          <div className="card">
+            {data.rows.length === 0 ? <Empty title="No bookings credited to you this month." /> : (
+              <div className="table-wrap">
+                <table className="table table-click" style={{ minWidth: 760 }}>
+                  <thead>
+                    <tr><th>Date</th><th>Guest</th><th>Room</th><th>Stay</th><th className="right">Total</th><th className="right">Commission</th><th>State</th></tr>
+                  </thead>
+                  <tbody>
+                    {data.rows.map((r) => {
+                      const state = commissionState(r);
+                      return (
+                        <tr key={r.id} onClick={() => onOpen(r.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onOpen(r.id)}>
+                          <td className="date">{fmtShort(r.check_in)}</td>
+                          <td className="cell-main">{r.guest_name}</td>
+                          <td className="nowrap">{r.room_code}</td>
+                          <td className="nowrap">{stayShort(r)}</td>
+                          <td className="right num">{money(r.total_amount)}</td>
+                          <td className="right num"><b>{r.agent_fee != null ? money(r.agent_fee) : '—'}</b></td>
+                          <td><Badge tone={COMMISSION_TONE[state]}>{state}</Badge></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const { user, can } = useAuth();
   const { data, loading, error, reload } = useAsync(() => api('/reports/overview'), []);
   const [creating, setCreating] = useState(false);
   const [openId, setOpenId] = useState(null);
+  const finance = can('reports.view');
+  const { data: sheet } = useAsync(() => (finance ? api('/reports/summary') : Promise.resolve(null)), [finance]);
 
   if (loading && !data) return <Loading />;
   const ops = data?.operations;
@@ -65,20 +119,18 @@ export default function Dashboard() {
             <div className="card-body"><NetTrendChart data={data.finance.trend} /></div>
           </div>
           <div className="stack">
-            <Stat icon={TrendingUp} label={`Gross sales · ${data.finance.month}`} value={money(data.finance.gross)} sub={`${data.finance.bookings} bookings · ${money(data.finance.collected)} collected`} />
-            <Stat icon={Receipt} label="Expenses" value={money(data.finance.expenses)} accent="red" />
-            <Stat icon={Wallet} label="Net profit" value={money(data.finance.net)} sub={`${(data.finance.margin * 100).toFixed(1)}% margin`} accent="green" />
+            {sheet ? (
+              <>
+                <Stat icon={TrendingUp} label={`Total sales · ${sheet.label}`} value={money(sheet.total_sales)} sub={`${Math.round(sheet.target_pct * 100)}% of ${money(sheet.target_sales)} target`} />
+                <Stat icon={Receipt} label="Balance receivable" value={money(sheet.balance_receivable)} sub={`${money(sheet.total_cash_collected)} collected`} accent="red" />
+                <Stat icon={Wallet} label="Cash on hand" value={money(sheet.cash_on_hand)} sub={`${money(sheet.cash_in_bank)} in bank`} accent="green" />
+              </>
+            ) : <Loading />}
           </div>
         </div>
       )}
 
-      {data?.mine && (
-        <div className="grid grid-3">
-          <Stat icon={CalendarClock} label={`My bookings · ${data.mine.month}`} value={data.mine.bookings} sub="Confirmed or completed" />
-          <Stat icon={BedDouble} label="Booking value" value={money(data.mine.value)} />
-          <Stat icon={Wallet} label="Est. commission" value={money(data.mine.est_commission)} sub={`${Number(data.mine.commission_rate)}% rate`} accent="green" />
-        </div>
-      )}
+      {user.role === 'agent' && <AgentCommissions onOpen={setOpenId} />}
 
       <div className="card">
         <div className="card-head">

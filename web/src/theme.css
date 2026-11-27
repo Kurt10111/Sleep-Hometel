@@ -357,3 +357,25 @@ button:disabled, .btn:disabled { cursor: not-allowed; }
 /* Month stepper (Bookings, Expenses, Sales Report, agent dashboard) */
 .month-picker { display: inline-flex; align-items: center; gap: 10px; }
 .month-picker b { min-width: 92px; text-align: center; font-size: 15px; color: var(--ink-900); font-variant-numeric: tabular-nums; }
+
+/* Sales Report: the spreadsheet's summary block */
+.sheet-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.sheet-grid-2 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sheet-tile { display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--card); min-width: 0; }
+.sheet-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); }
+.sheet-value { font-size: 22px; font-weight: 700; color: var(--ink-900); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sheet-sub { font-size: 13px; color: var(--text-2); }
+.tile-sales { background: var(--gold-100); border-color: var(--gold-200); }
+.tile-pay { background: var(--purple-50); border-color: var(--purple-200); }
+.tile-cash { background: var(--green-bg); border-color: #b5e3cf; }
+.tile-recv { background: var(--red-bg); border-color: #f3c7c3; }
+.tile-recv .sheet-value { color: var(--red); }
+.tile-target .sheet-value { color: var(--red); }
+.tile-hand { background: var(--ink-900); border-color: var(--ink-900); }
+.tile-hand .sheet-label, .tile-hand .sheet-sub { color: #c5cbe0; }
+.tile-hand .sheet-value { color: #fff; font-size: 26px; }
+.sheet-progress { height: 8px; border-radius: 4px; background: var(--red-bg); overflow: hidden; }
+.sheet-progress i { display: block; height: 100%; background: var(--red); border-radius: 4px; transition: width .3s ease; }
+@media (max-width: 1200px) { .sheet-grid, .sheet-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .sheet-grid, .sheet-grid-2 { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .sheet-progress i, .table tbody tr { transition: none; } }
