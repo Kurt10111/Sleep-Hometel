@@ -42,8 +42,9 @@ export const PAYMENT = {
 };
 export const METHODS = { cash: 'Cash', gcash: 'GCash', bank_transfer: 'Bank', card: 'Card', other: 'Other' };
 export const EXPENSE_CATS = {
-  salary: { label: 'Salary / Wages', color: '#1b2a6b' },
-  maintenance: { label: 'Maintenance & Ops', color: '#8b5cf6' },
-  utilities: { label: 'Bills & Utilities', color: '#a78bfa' },
-  other: { label: 'Other', color: '#ddd6fe' },
+  general: { label: 'General', color: '#1b2a6b' },
+  food: { label: 'Food', color: '#b8860b' },
+  utilities: { label: 'Bills & Utilities', color: '#34479a' },
+  salary: { label: 'Salary', color: '#8a6408' },
+  agent_commission: { label: 'Agent Commission', color: '#c9d1ee' },
 };

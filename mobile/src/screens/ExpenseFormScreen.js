@@ -4,10 +4,11 @@ import { EXPENSE_CATS, todayStr } from '../format';
 import { Button, Chips, DateStepper, ErrorBox, Input, Screen } from '../components/ui';
 
 const SUBS = {
-  salary: ['Wages', 'Allowance', 'Overtime'],
-  maintenance: ['Cleaning materials', 'Laundry', 'Repairs', 'Supplies'],
+  general: ['Laundry', 'Metro', 'Door accessories', 'Cleaning supplies'],
+  food: ['Snack', 'Lunch', 'Water'],
   utilities: ['Electricity', 'Water', 'Internet', 'LPG'],
-  other: [],
+  salary: ['Wages', 'Allowance'],
+  agent_commission: ['Commission release'],
 };
 const METHODS = { cash: 'Cash', gcash: 'GCash', bank_transfer: 'Bank', card: 'Card', check: 'Check' };
 
@@ -15,7 +16,7 @@ export default function ExpenseFormScreen({ navigation, route }) {
   const existing = route.params?.expense;
   useLayoutEffect(() => { navigation.setOptions({ title: existing ? 'Edit expense' : 'Log expense' }); }, [navigation, existing]);
   const [f, setF] = useState({
-    category: existing?.category_code || 'maintenance',
+    category: existing?.category_code || 'general',
     subcategory: existing?.subcategory || '',
     expense_date: existing?.expense_date || todayStr(),
     amount: existing ? String(existing.amount) : '',

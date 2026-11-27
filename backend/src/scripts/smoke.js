@@ -137,7 +137,20 @@ async function main() {
   check('admin logs expense', exp.status === 201);
   check('admin edits expense', (await call(admin, 'PATCH', `/expenses/${exp.body.id}`, { amount: 1300 })).status === 200);
   const sum = await call(owner, 'GET', `/expenses/summary?from=${d.startOfMonth(d.today())}&to=${d.today()}`);
-  check('expense summary has 3 required categories', ['salary', 'maintenance', 'utilities'].every((c) => sum.body.byCategory.some((x) => x.code === c)));
+  check('expense summary has the sheet categories', ['general', 'food', 'utilities', 'salary', 'agent_commission'].every((c) => sum.body.byCategory.some((x) => x.code === c)));
+  const OWNER_MSG = 'Only the owner can record salary and agent commission.';
+  const adminSalary = await call(admin, 'POST', '/expenses', { category: 'salary', expense_date: d.today(), amount: 100 });
+  check('admin cannot log salary (403)', adminSalary.status === 403 && adminSalary.body?.error === OWNER_MSG, JSON.stringify(adminSalary.body));
+  const salaryRows = await call(admin, 'GET', '/expenses?category=salary&from=2000-01-01');
+  check('admin can still see salary rows', salaryRows.status === 200 && salaryRows.body.data.length > 0);
+  check('admin cannot edit a salary row (403)', (await call(admin, 'PATCH', `/expenses/${salaryRows.body.data[0]?.id}`, { amount: 1 })).status === 403);
+  const gen = await call(admin, 'POST', '/expenses', { category: 'general', expense_date: d.today(), amount: 440, notes: 'Smoke laundry' });
+  check('admin logs a general expense', gen.status === 201);
+  check('admin cannot move it to salary (403)', (await call(admin, 'PATCH', `/expenses/${gen.body?.id}`, { category: 'salary' })).status === 403);
+  check('owner logs agent commission', (await call(owner, 'POST', '/expenses', { category: 'agent_commission', expense_date: d.today(), amount: 250, notes: 'Smoke commission' })).status === 201);
+  await pool.query("DELETE FROM expenses WHERE notes IN ('Smoke laundry', 'Smoke commission')");
+  const monthSum = await call(admin, 'GET', `/expenses?month=${d.today().slice(0, 7)}&limit=200`);
+  check('expense month filter', monthSum.status === 200 && monthSum.body.data.every((x) => x.expense_date.slice(0, 7) === d.today().slice(0, 7)));
   check('admin deletes expense', (await call(admin, 'DELETE', `/expenses/${exp.body.id}`)).status === 200);
 
   // ---------- reports ----------

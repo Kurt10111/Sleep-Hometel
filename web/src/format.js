@@ -75,8 +75,9 @@ export const PAYMENT = {
 export const SOURCES = { walk_in: 'Walk-in', agent: 'Agent', inquiry: 'Inquiry', phone: 'Phone', online: 'Online', other: 'Other' };
 export const METHODS = { cash: 'Cash', gcash: 'GCash', bank_transfer: 'Bank transfer', card: 'Card', check: 'Check', other: 'Other' };
 export const EXPENSE_CATS = {
-  salary: { label: 'Salary / Staff Wages', color: '#1b2a6b', subs: ['Wages', 'Allowance', 'Overtime', '13th month'] },
-  maintenance: { label: 'Maintenance & Operations', color: '#8b5cf6', subs: ['Cleaning materials', 'Laundry', 'Repairs', 'Supplies'] },
-  utilities: { label: 'Bills & Utilities', color: '#a78bfa', subs: ['Electricity', 'Water', 'Internet', 'LPG'] },
-  other: { label: 'Other', color: '#ddd6fe', subs: [] },
+  general: { label: 'General', color: '#1b2a6b', subs: ['Laundry', 'Metro', 'Door accessories', 'Cleaning supplies'] },
+  food: { label: 'Food', color: '#b8860b', subs: ['Snack', 'Lunch', 'Water'] },
+  utilities: { label: 'Bills & Utilities', color: '#34479a', subs: ['Electricity', 'Water', 'Internet', 'LPG'] },
+  salary: { label: 'Salary', color: '#8a6408', subs: ['Wages', 'Allowance'], ownerOnly: true },
+  agent_commission: { label: 'Agent Commission', color: '#c9d1ee', subs: ['Commission release'], ownerOnly: true },
 };

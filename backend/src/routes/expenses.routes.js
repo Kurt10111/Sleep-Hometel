@@ -4,7 +4,24 @@ const { pool } = require('../config/db');
 const { ah, parse, ApiError } = require('../utils/http');
 const { authenticate, requirePermission } = require('../middleware/auth');
 const { audit } = require('../services/audit');
-const { isValidDate } = require('../utils/dates');
+const { isValidDate, addMonths } = require('../utils/dates');
+const { CATEGORY_CODES, assertCategoryAllowed } = require('../services/expenseRules');
+
+/** `month=YYYY-MM` is shorthand for from = 1st, to = last day of that month. */
+function applyMonth(query) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(query.month || '')) return query;
+  const start = `${query.month}-01`;
+  const last = new Date(`${addMonths(start, 1)}T00:00:00Z`);
+  last.setUTCDate(0);
+  return { ...query, from: start, to: last.toISOString().slice(0, 10) };
+}
+
+const codeOf = async (id) => {
+  const [[row]] = await pool.query(
+    'SELECT c.code FROM expenses e JOIN expense_categories c ON c.id = e.category_id WHERE e.id = ?', [id]);
+  if (!row) throw ApiError.notFound('Expense not found');
+  return row.code;
+};
 
 router.use(authenticate, requirePermission('expenses.view'));
 
@@ -32,7 +49,7 @@ function buildFilters(query) {
 router.get('/', ah(async (req, res) => {
   const page = Math.max(Number(req.query.page) || 1, 1);
   const limit = Math.min(Math.max(Number(req.query.limit) || 25, 1), 200);
-  const f = buildFilters(req.query);
+  const f = buildFilters(applyMonth(req.query));
   const base = `FROM expenses e JOIN expense_categories c ON c.id = e.category_id ${f.sql}`;
   const [[agg]] = await pool.query(`SELECT COUNT(*) AS total, COALESCE(SUM(e.amount),0) AS sum ${base}`, f.params);
   const [rows] = await pool.query(
@@ -51,7 +68,8 @@ router.get('/', ah(async (req, res) => {
 
 /** GET /api/expenses/summary?from=&to=  -> totals by category and by month */
 router.get('/summary', ah(async (req, res) => {
-  const f = buildFilters({ from: req.query.from, to: req.query.to });
+  const q = applyMonth(req.query);
+  const f = buildFilters({ from: q.from, to: q.to });
   const [byCategory] = await pool.query(
     `SELECT c.code, c.name, COALESCE(SUM(e.amount),0) AS total, COUNT(e.id) AS entries
        FROM expense_categories c
@@ -69,7 +87,7 @@ router.get('/summary', ah(async (req, res) => {
 }));
 
 const expenseSchema = z.object({
-  category: z.enum(['salary', 'maintenance', 'utilities', 'other']),
+  category: z.enum(CATEGORY_CODES),
   subcategory: z.string().trim().max(80).optional().nullable(),
   expense_date: z.string().refine(isValidDate, 'Use YYYY-MM-DD'),
   amount: z.coerce.number().positive().max(99999999),
@@ -88,6 +106,7 @@ const categoryId = async (code) => {
 
 router.post('/', requirePermission('expenses.manage'), ah(async (req, res) => {
   const b = parse(expenseSchema, req.body);
+  assertCategoryAllowed(req.user, b.category);
   const [r] = await pool.query(
     `INSERT INTO expenses (category_id, subcategory, expense_date, amount, payment_method, payee, receipt_ref, notes, room_id, recorded_by)
      VALUES (?,?,?,?,?,?,?,?,?,?)`,
@@ -100,6 +119,8 @@ router.post('/', requirePermission('expenses.manage'), ah(async (req, res) => {
 
 router.patch('/:id', requirePermission('expenses.manage'), ah(async (req, res) => {
   const b = parse(expenseSchema.partial(), req.body);
+  assertCategoryAllowed(req.user, await codeOf(req.params.id));
+  if (b.category) assertCategoryAllowed(req.user, b.category);
   const sets = [];
   const params = [];
   for (const [k, v] of Object.entries(b)) {
@@ -117,6 +138,7 @@ router.patch('/:id', requirePermission('expenses.manage'), ah(async (req, res) =
 router.delete('/:id', requirePermission('expenses.manage'), ah(async (req, res) => {
   const [[row]] = await pool.query('SELECT amount, expense_date FROM expenses WHERE id = ?', [req.params.id]);
   if (!row) throw ApiError.notFound('Expense not found');
+  assertCategoryAllowed(req.user, await codeOf(req.params.id));
   await pool.query('DELETE FROM expenses WHERE id = ?', [req.params.id]);
   audit(req, 'expense.delete', 'expense', req.params.id, row);
   res.json({ ok: true });
