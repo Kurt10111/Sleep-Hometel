@@ -92,12 +92,13 @@ async function salesReport(period = 'monthly', anchor) {
        LEFT JOIN expenses e ON e.category_id = c.id AND e.expense_date >= ? AND e.expense_date < ?
       GROUP BY c.id ORDER BY c.id`, p);
   const [byAgent] = await pool.query(
-    `SELECT b.agent_id, COALESCE(u.full_name, 'Direct / Walk-in') AS agent_name, COALESCE(u.commission_rate,0) AS commission_rate,
+    `SELECT MIN(b.agent_id) AS agent_id, COALESCE(u.full_name, b.agent_name, 'Direct / Walk-in') AS agent_name,
             COUNT(*) AS bookings, SUM(b.nights) AS nights, SUM(b.total_amount) AS gross,
-            ROUND(SUM(b.total_amount) * COALESCE(u.commission_rate,0) / 100, 2) AS commission
+            COALESCE(SUM(b.agent_fee),0) AS commission,
+            COALESCE(SUM(CASE WHEN b.commission_released_at IS NOT NULL THEN b.agent_fee END),0) AS released
        FROM bookings b LEFT JOIN users u ON u.id = b.agent_id
       WHERE b.status IN (?) AND b.check_in >= ? AND b.check_in < ?
-      GROUP BY b.agent_id, u.full_name, u.commission_rate
+      GROUP BY COALESCE(u.full_name, b.agent_name, 'Direct / Walk-in')
       ORDER BY gross DESC`, [REVENUE_STATUSES, ...p]);
   const [byRoom] = await pool.query(
     `SELECT r.code, r.name, COUNT(b.id) AS bookings, COALESCE(SUM(b.total_amount),0) AS gross
@@ -132,4 +133,66 @@ async function salesReport(period = 'monthly', anchor) {
   };
 }
 
-module.exports = { periodWindow, salesReport };
+const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+
+/**
+ * The Sleep Hometel spreadsheet's summary block. Pure arithmetic so it can be tested
+ * against the sheet: Total Sales = Total Cash Collected + Balance Receivable.
+ */
+function sheetSummary({ sales, downpayment, walkin, expenses, deposits, target, agentFees, agentIncentive }) {
+  const collected = r2(downpayment + walkin);
+  const lessExpenses = r2(collected - expenses);
+  return {
+    total_sales: r2(sales),
+    downpayment: r2(downpayment),
+    walkin: r2(walkin),
+    total_cash_collected: collected,
+    balance_receivable: r2(sales - collected),
+    cash_less_expenses: lessExpenses,
+    cash_in_bank: r2(deposits),
+    cash_on_hand: r2(lessExpenses - deposits),
+    target_sales: r2(target),
+    target_pct: target > 0 ? sales / target : 0,
+    agent_fees_set: r2(agentFees),
+    agent_incentive_expense: r2(agentIncentive),
+  };
+}
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Sheet summary for one month (bookings by check-in date, payments tied to those bookings). */
+async function monthSummary(month) {
+  const m = /^\d{4}-(0[1-9]|1[0-2])$/.test(month || '') ? month : d.today().slice(0, 7);
+  const start = `${m}-01`;
+  const end = d.addMonths(start, 1);
+  const [[sales]] = await pool.query(
+    `SELECT COALESCE(SUM(b.total_amount),0) AS sales, COALESCE(SUM(b.agent_fee),0) AS agent_fees,
+            COALESCE(SUM(pm.downpayment),0) AS downpayment, COALESCE(SUM(pm.walkin),0) AS walkin
+       FROM bookings b
+       LEFT JOIN (SELECT booking_id,
+                         SUM(CASE WHEN kind = 'down_payment' THEN amount ELSE 0 END) AS downpayment,
+                         SUM(CASE WHEN kind <> 'down_payment' THEN amount ELSE 0 END) AS walkin
+                    FROM payments GROUP BY booking_id) pm ON pm.booking_id = b.id
+      WHERE b.status IN (?) AND b.check_in >= ? AND b.check_in < ?`,
+    [REVENUE_STATUSES, start, end],
+  );
+  const [[exp]] = await pool.query(
+    `SELECT COALESCE(SUM(e.amount),0) AS total,
+            COALESCE(SUM(CASE WHEN c.code = 'agent_commission' THEN e.amount END),0) AS incentive
+       FROM expenses e JOIN expense_categories c ON c.id = e.category_id
+      WHERE e.expense_date >= ? AND e.expense_date < ?`, [start, end]);
+  const [[dep]] = await pool.query(
+    'SELECT COALESCE(SUM(amount),0) AS total FROM bank_deposits WHERE deposit_date >= ? AND deposit_date < ?', [start, end]);
+  const [[target]] = await pool.query("SELECT setting_value AS v FROM settings WHERE setting_key = 'monthly_target_sales'");
+  return {
+    month: m,
+    label: `${SHORT_MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`,
+    ...sheetSummary({
+      sales: Number(sales.sales), downpayment: Number(sales.downpayment), walkin: Number(sales.walkin),
+      expenses: Number(exp.total), deposits: Number(dep.total), target: Number(target?.v || 0),
+      agentFees: Number(sales.agent_fees), agentIncentive: Number(exp.incentive),
+    }),
+  };
+}
+
+module.exports = { periodWindow, salesReport, sheetSummary, monthSummary };

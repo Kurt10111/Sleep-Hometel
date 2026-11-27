@@ -190,6 +190,26 @@ async function main() {
     check('ledger totals cover every page', Math.abs(Number(pages.body.totals.total_amount) - sum) < 0.01);
   }
 
+  // ---------- sheet summary, deposits, target ----------
+  {
+    const month = d.today().slice(0, 7);
+    const s = (await call(admin, 'GET', `/reports/summary?month=${month}`)).body;
+    check('summary: total sales = collected + balance', s && Math.abs(s.total_sales - (s.total_cash_collected + s.balance_receivable)) < 0.01, JSON.stringify(s));
+    check('summary: cash on hand = less expenses - bank', s && Math.abs(s.cash_on_hand - (s.cash_less_expenses - s.cash_in_bank)) < 0.01);
+    check('agent cannot read summary (403)', (await call(agent, 'GET', `/reports/summary?month=${month}`)).status === 403);
+    check('admin cannot record deposit (403)', (await call(admin, 'POST', '/reports/deposits', { deposit_date: d.today(), amount: 100 })).status === 403);
+    check('admin cannot change target (403)', (await call(admin, 'PUT', '/reports/target', { amount: 1 })).status === 403);
+    const dep = await call(owner, 'POST', '/reports/deposits', { deposit_date: d.today(), amount: 1234, notes: 'Smoke deposit' });
+    check('owner records deposit', dep.status === 201);
+    const s2 = (await call(owner, 'GET', `/reports/summary?month=${month}`)).body;
+    check('deposit moves cash to bank', Math.abs(s2.cash_in_bank - s.cash_in_bank - 1234) < 0.01 && Math.abs(s.cash_on_hand - s2.cash_on_hand - 1234) < 0.01);
+    check('owner deletes deposit', (await call(owner, 'DELETE', `/reports/deposits/${dep.body.id}`)).status === 200);
+    check('owner sets target', (await call(owner, 'PUT', '/reports/target', { amount: 210000 })).status === 200
+      && (await call(owner, 'GET', `/reports/summary?month=${month}`)).body.target_sales === 210000);
+    const empty = (await call(owner, 'GET', '/reports/summary?month=1999-01')).body;
+    check('empty month is all zeros', empty.total_sales === 0 && empty.cash_on_hand === 0 && empty.target_pct === 0);
+  }
+
   // ---------- user management ----------
   const uname = `agent_${Date.now().toString(36)}`;
   const nu = await call(sa, 'POST', '/users', { full_name: 'Temp Agent', username: uname, email: `${uname}@sleephometel.test`, role: 'agent', password: 'TempPass123' });
