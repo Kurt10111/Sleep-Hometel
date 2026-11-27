@@ -132,17 +132,22 @@ async function main() {
         const paid = status === 'checked_out' || status === 'checked_in' ? total
           : status === 'confirmed' ? Math.round(total * 0.3) : 0;
         const guest = `${pick(FIRST)} ${pick(LAST)}`;
+        // Typed agent labels (no login) on some walk-ins; the owner sets a peso commission on about half
+        const agentName = !viaAgent && rand() < 0.3 ? pick(['MITCH', 'GAB', 'SIBSIB']) : null;
+        const agentFee = (agentId || agentName) && rand() < 0.6 ? pick([100, 150, 200, 300]) : null;
+        const released = agentFee && coDate < d.addDays(today, -7) && rand() < 0.7 ? `${coDate} 18:00:00` : null;
         const [r] = await conn.query(
           `INSERT INTO bookings (reference, room_id, guest_name, guest_email, guest_phone, guests_count, check_in, check_out,
-              nights, rate_per_night, total_amount, amount_paid, payment_status, status, source, booked_by_user_id, agent_id, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+              nights, rate_per_night, total_amount, amount_paid, payment_status, status, source, booked_by_user_id, agent_id,
+              agent_name, agent_fee, commission_released_at, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           [
             `BK-SEED-${String(++count).padStart(4, '0')}`, room.id, guest,
             `${guest.toLowerCase().replace(/[^a-z]+/g, '.')}@example.com`, `09${between(100000000, 999999999)}`,
             between(1, room.max), ci, co, nightsBetween(ci, co), room.rate, total, paid,
             paid === 0 ? 'unpaid' : paid < total ? 'partial' : 'paid', status,
             viaAgent ? 'agent' : pick(['walk_in', 'phone', 'online']),
-            agentId || pick(staff), agentId, `${d.addDays(cursor, -between(1, 20))} 10:00:00`,
+            agentId || pick(staff), agentId, agentName, agentFee, released, `${d.addDays(cursor, -between(1, 20))} 10:00:00`,
           ],
         );
         if (paid > 0) {
@@ -156,14 +161,15 @@ async function main() {
       }
     }
 
-    // Expenses: monthly salaries & utilities, frequent maintenance
+    // Expenses: monthly salaries & utilities, frequent general and food spending
     let month = start;
     while (month <= today) {
-      const add = (code, sub, day, amount, method, payee) =>
+      const add = (code, sub, day, amount, method, payee, notes = sub) =>
         conn.query(
-          `INSERT INTO expenses (category_id, subcategory, expense_date, amount, payment_method, payee, receipt_ref, recorded_by)
-           VALUES ((SELECT id FROM expense_categories WHERE code = ?),?,?,?,?,?,?,?)`,
-          [code, sub, day, amount, method, payee, `OR-${between(10000, 99999)}`, userIds.admin],
+          `INSERT INTO expenses (category_id, subcategory, expense_date, amount, payment_method, payee, receipt_ref, notes, recorded_by)
+           VALUES ((SELECT id FROM expense_categories WHERE code = ?),?,?,?,?,?,?,?,?)`,
+          [code, sub, day, amount, method, payee, `OR-${between(10000, 99999)}`, notes,
+            ['salary', 'agent_commission'].includes(code) ? userIds.owner : userIds.admin],
         );
       const day = (n) => {
         const x = d.addDays(month, n - 1);
@@ -172,14 +178,17 @@ async function main() {
       for (const [n, payee] of [[15, 'Front desk staff'], [28, 'Housekeeping staff']]) {
         if (day(n)) await add('salary', 'Wages', day(n), between(28000, 34000), 'bank_transfer', payee);
       }
+      if (day(28)) await add('agent_commission', 'Commission release', day(28), between(800, 2000), 'cash', 'Agents', 'Agent commissions');
       if (day(10)) await add('utilities', 'Electricity', day(10), between(9000, 15000), 'bank_transfer', 'Power Co.');
       if (day(12)) await add('utilities', 'Water', day(12), between(1500, 3200), 'gcash', 'Water District');
       if (day(5)) await add('utilities', 'Internet', day(5), 2499, 'card', 'Fiber ISP');
       for (let i = 0; i < 4; i++) {
         const dd = day(between(1, 28));
         if (!dd) continue;
-        const [sub, lo, hi] = pick([['Laundry', 1500, 4000], ['Cleaning materials', 800, 2500], ['Repairs', 1000, 7000], ['Supplies', 600, 3000]]);
-        await add('maintenance', sub, dd, between(lo, hi), pick(['cash', 'gcash']), pick(['Laundry Hub', 'Hardware Depot', 'CleanPro Supply']));
+        const [sub, lo, hi] = pick([['Laundry', 400, 1500], ['Metro', 1500, 3500], ['Door accessories', 100, 600], ['Cleaning supplies', 300, 1200]]);
+        await add('general', sub, dd, between(lo, hi), 'cash', null, `${sub} (${between(lo, hi)})`);
+        const fd = day(between(1, 28));
+        if (fd) await add('food', 'Snack', fd, between(100, 250), 'cash', null, 'Snack');
       }
       month = d.addMonths(month, 1);
     }

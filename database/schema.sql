@@ -12,6 +12,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 DROP TRIGGER IF EXISTS trg_bookings_no_overlap_ins;
 DROP TRIGGER IF EXISTS trg_bookings_no_overlap_upd;
 DROP TABLE IF EXISTS audit_logs;
+DROP TABLE IF EXISTS bank_deposits;
 DROP TABLE IF EXISTS settings;
 DROP TABLE IF EXISTS inquiries;
 DROP TABLE IF EXISTS expenses;
@@ -146,7 +147,10 @@ CREATE TABLE bookings (
   status             ENUM('pending','confirmed','checked_in','checked_out','cancelled','no_show') NOT NULL DEFAULT 'pending',
   source             ENUM('walk_in','agent','inquiry','phone','online','other') NOT NULL DEFAULT 'walk_in',
   booked_by_user_id  INT UNSIGNED NULL,                  -- who entered it
-  agent_id           INT UNSIGNED NULL,                  -- agent credited for commission
+  agent_id           INT UNSIGNED NULL,                  -- agent user credited (can see their commission)
+  agent_name         VARCHAR(80)  NULL,                  -- typed agent label when there is no agent user (MITCH, GAB...)
+  agent_fee          DECIMAL(12,2) NULL,                 -- commission in pesos, set by the owner (NULL = not set)
+  commission_released_at DATETIME NULL,                  -- owner marked the commission paid
   inquiry_id         INT UNSIGNED NULL,
   notes              TEXT NULL,
   cancelled_at       DATETIME NULL,
@@ -189,7 +193,7 @@ CREATE TABLE payments (
 -- ---------------------------------------------------------------------
 CREATE TABLE expense_categories (
   id     TINYINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
-  code   VARCHAR(32)  NOT NULL UNIQUE,   -- salary | maintenance | utilities | other
+  code   VARCHAR(32)  NOT NULL UNIQUE,   -- general | food | utilities | salary | agent_commission
   name   VARCHAR(80)  NOT NULL,
   hint   VARCHAR(200) NULL
 ) ENGINE=InnoDB;
@@ -214,6 +218,19 @@ CREATE TABLE expenses (
   CONSTRAINT chk_expenses_amount  CHECK (amount > 0),
   INDEX idx_expenses_date (expense_date),
   INDEX idx_expenses_category_date (category_id, expense_date)
+) ENGINE=InnoDB;
+
+-- Bank deposits recorded by the owner (Cash in Bank)
+CREATE TABLE bank_deposits (
+  id           INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  deposit_date DATE NOT NULL,
+  amount       DECIMAL(12,2) NOT NULL,
+  notes        VARCHAR(255) NULL,
+  recorded_by  INT UNSIGNED NULL,
+  created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_deposits_user FOREIGN KEY (recorded_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT chk_deposits_amount CHECK (amount > 0),
+  INDEX idx_deposits_date (deposit_date)
 ) ENGINE=InnoDB;
 
 -- ---------------------------------------------------------------------
@@ -290,18 +307,19 @@ INSERT INTO roles (name, label, permissions) VALUES
  ('superadmin', 'Superadmin', JSON_ARRAY('*')),
  ('owner', 'Owner', JSON_ARRAY(
     'dashboard.view','reports.view','bookings.view_all','bookings.create','bookings.update','bookings.approve','bookings.cancel',
-    'rooms.view','rooms.manage','expenses.view','expenses.manage','inquiries.manage','users.view','payments.record')),
+    'rooms.view','rooms.manage','expenses.view','expenses.manage','inquiries.manage','users.view','payments.record','commissions.manage')),
  ('admin', 'Admin', JSON_ARRAY(
     'dashboard.view','bookings.view_all','bookings.create','bookings.update','bookings.approve','bookings.cancel',
-    'rooms.view','rooms.manage','expenses.view','expenses.manage','inquiries.manage','payments.record','reports.view')),
+    'rooms.view','expenses.view','expenses.manage','inquiries.manage','payments.record','reports.view')),
  ('agent', 'Agent', JSON_ARRAY(
     'dashboard.view','bookings.view_own','bookings.create','bookings.update_own','bookings.cancel_own','rooms.view'));
 
 INSERT INTO expense_categories (code, name, hint) VALUES
- ('salary',      'Salary / Staff Wages',        'Payroll, wages, staff allowances'),
- ('maintenance', 'Maintenance & Operations',    'Cleaning materials, laundry turnaround, repairs, supplies'),
- ('utilities',   'Bills & Utilities',           'Electricity, water, internet, LPG'),
- ('other',       'Other',                       'Anything that does not fit above');
+ ('general',          'General',           'Laundry, transport, supplies, small repairs'),
+ ('food',             'Food',              'Snacks, meals, drinking water'),
+ ('utilities',        'Bills & Utilities', 'Electricity, water, internet, LPG'),
+ ('salary',           'Salary',            'Staff wages released by the owner'),
+ ('agent_commission', 'Agent Commission',  'Agent commissions released by the owner');
 
 INSERT INTO settings (setting_key, setting_value) VALUES
  ('business_name', 'Sleep Hometel - Naga City'),
@@ -321,4 +339,5 @@ INSERT INTO settings (setting_key, setting_value) VALUES
  ('security_deposit', '200'),
  ('pet_fee', '150'),
  ('long_stay_discount_percent', '10'),
- ('long_stay_min_nights', '3');
+ ('long_stay_min_nights', '3'),
+ ('monthly_target_sales', '210000');

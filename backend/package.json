@@ -11,7 +11,8 @@
     "db:seed": "node src/scripts/seed.js",
     "db:reset": "node src/scripts/migrate.js && node src/scripts/seed.js",
     "test": "node --test test/",
-    "smoke": "node src/scripts/smoke.js"
+    "smoke": "node src/scripts/smoke.js",
+    "db:upgrade": "node src/scripts/upgrade.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

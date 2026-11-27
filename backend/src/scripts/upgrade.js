@@ -1,0 +1,101 @@
+/**
+ * Non-destructive upgrade for an existing database (keeps all data).
+ * Each step has a `check` query that returns n > 0 when the step is already applied,
+ * so running this twice is safe:   npm run db:upgrade
+ */
+const mysql = require('mysql2/promise');
+const env = require('../config/env');
+
+const hasColumn = (table, column) =>
+  `SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${table}' AND COLUMN_NAME = '${column}'`;
+
+const CATEGORIES = [
+  ['general', 'General', 'Laundry, transport, supplies, small repairs'],
+  ['food', 'Food', 'Snacks, meals, drinking water'],
+  ['utilities', 'Bills & Utilities', 'Electricity, water, internet, LPG'],
+  ['salary', 'Salary', 'Staff wages released by the owner'],
+  ['agent_commission', 'Agent Commission', 'Agent commissions released by the owner'],
+];
+const codes = CATEGORIES.map(([c]) => `'${c}'`).join(',');
+
+const STEPS = [
+  {
+    name: 'bookings.agent_name',
+    check: hasColumn('bookings', 'agent_name'),
+    sql: ['ALTER TABLE bookings ADD COLUMN agent_name VARCHAR(80) NULL AFTER agent_id'],
+  },
+  {
+    name: 'bookings.agent_fee',
+    check: hasColumn('bookings', 'agent_fee'),
+    sql: ['ALTER TABLE bookings ADD COLUMN agent_fee DECIMAL(12,2) NULL AFTER agent_name'],
+  },
+  {
+    name: 'bookings.commission_released_at',
+    check: hasColumn('bookings', 'commission_released_at'),
+    sql: ['ALTER TABLE bookings ADD COLUMN commission_released_at DATETIME NULL AFTER agent_fee'],
+  },
+  {
+    name: 'bank_deposits',
+    check: "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bank_deposits'",
+    sql: [`CREATE TABLE bank_deposits (
+      id           INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      deposit_date DATE NOT NULL,
+      amount       DECIMAL(12,2) NOT NULL,
+      notes        VARCHAR(255) NULL,
+      recorded_by  INT UNSIGNED NULL,
+      created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_deposits_user FOREIGN KEY (recorded_by) REFERENCES users(id) ON DELETE SET NULL,
+      CONSTRAINT chk_deposits_amount CHECK (amount > 0),
+      INDEX idx_deposits_date (deposit_date)
+    ) ENGINE=InnoDB`],
+  },
+  {
+    name: 'expense_categories',
+    check: `SELECT ((SELECT COUNT(*) FROM expense_categories WHERE code IN (${codes})) = ${CATEGORIES.length}
+             AND (SELECT COUNT(*) FROM expense_categories WHERE code IN ('maintenance','other')) = 0) AS n`,
+    sql: [
+      ...CATEGORIES.map(([c, n, h]) =>
+        `INSERT INTO expense_categories (code, name, hint) VALUES ('${c}', '${n}', '${h}')
+           ON DUPLICATE KEY UPDATE name = VALUES(name), hint = VALUES(hint)`),
+      `UPDATE expenses SET category_id = (SELECT id FROM expense_categories WHERE code = 'general')
+        WHERE category_id IN (SELECT id FROM (SELECT id FROM expense_categories WHERE code IN ('maintenance','other')) old)`,
+      "DELETE FROM expense_categories WHERE code IN ('maintenance','other')",
+    ],
+  },
+  {
+    name: 'roles.permissions',
+    check: `SELECT (COALESCE((SELECT JSON_CONTAINS(permissions, '"commissions.manage"') FROM roles WHERE name = 'owner'), 1) = 1
+             AND COALESCE((SELECT JSON_CONTAINS(permissions, '"rooms.manage"') FROM roles WHERE name = 'admin'), 0) = 0) AS n`,
+    sql: [
+      `UPDATE roles SET permissions = JSON_ARRAY_APPEND(permissions, '$', 'commissions.manage')
+        WHERE name = 'owner' AND NOT JSON_CONTAINS(permissions, '"commissions.manage"')`,
+      `UPDATE roles SET permissions = JSON_REMOVE(permissions, JSON_UNQUOTE(JSON_SEARCH(permissions, 'one', 'rooms.manage')))
+        WHERE name = 'admin' AND JSON_SEARCH(permissions, 'one', 'rooms.manage') IS NOT NULL`,
+    ],
+  },
+  {
+    name: 'settings.monthly_target_sales',
+    check: "SELECT COUNT(*) AS n FROM settings WHERE setting_key = 'monthly_target_sales'",
+    sql: ["INSERT IGNORE INTO settings (setting_key, setting_value) VALUES ('monthly_target_sales', '210000')"],
+  },
+];
+
+async function main() {
+  const conn = await mysql.createConnection({
+    host: env.db.host, port: env.db.port, user: env.db.user, password: env.db.password, database: env.db.database,
+  });
+  for (const step of STEPS) {
+    const [[{ n }]] = await conn.query(step.check);
+    if (Number(n) > 0) { console.log(`skip   ${step.name}`); continue; }
+    for (const stmt of step.sql) await conn.query(stmt);
+    console.log(`apply  ${step.name}`);
+  }
+  await conn.end();
+  console.log(`Upgrade finished for "${env.db.database}".`);
+}
+
+if (require.main === module) {
+  main().catch((e) => { console.error('Upgrade failed:', e.message); process.exit(1); });
+}
+
+module.exports = { STEPS, CATEGORIES };
