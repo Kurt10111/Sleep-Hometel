@@ -23,17 +23,17 @@ function PendingRequests({ onOpen, refreshKey }) {
         <span className="small muted">New requests from guests and agents, newest first. Click one to confirm or cancel.</span>
       </div>
       <div className="table-wrap">
-        <table className="table table-click" style={{ minWidth: 760 }}>
-          <thead><tr><th>Received</th><th>Guest</th><th>Room</th><th>Check-in → out</th><th>Source</th><th className="right">Total</th></tr></thead>
+        <table className="table table-click table-fit">
+          <thead><tr><th>Guest</th><th>Room</th><th>Check-in → out</th><th>From</th><th className="right">Total</th></tr></thead>
           <tbody>
             {data.data.map((b) => (
               <tr key={b.id} onClick={() => onOpen(b.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onOpen(b.id)}>
-                <td className="date">{fmtShort(b.created_at)}</td>
-                <td><span className="cell-main">{b.guest_name}</span><span className="cell-sub">{b.reference}{b.guest_phone ? ` · ${b.guest_phone}` : ''}</span></td>
-                <td className="nowrap">{b.room_code}</td>
-                <td className="date">{fmtShort(b.check_in)} → {fmtShort(b.check_out)}</td>
-                <td className="nowrap">{b.source === 'online' ? 'Website' : b.source === 'agent' ? 'Agent' : 'Staff'}</td>
-                <td className="right num">{money(b.total_amount)}</td>
+                <td data-label="Guest" className="cell-guest"><span className="cell-main">{b.guest_name}</span>
+                  <span className="cell-sub">{b.guest_phone || b.reference} · received {fmtShort(b.created_at)}</span></td>
+                <td data-label="Room" className="nowrap">{b.room_code}</td>
+                <td data-label="Check-in → out" className="date">{fmtShort(b.check_in)} → {fmtShort(b.check_out)}</td>
+                <td data-label="From" className="nowrap">{b.source === 'online' ? 'Website' : b.source === 'agent' ? 'Agent' : 'Staff'}</td>
+                <td data-label="Total" className="right num">{money(b.total_amount)}</td>
               </tr>
             ))}
           </tbody>
@@ -96,13 +96,12 @@ export default function Bookings() {
         ) : data && (
           <>
             <div className="table-wrap">
-              <table className="table table-click" style={{ minWidth: 1480 }}>
+              <table className="table table-click table-fit">
                 <thead>
                   <tr>
-                    <th>Date</th><th className="sticky-col">Guest</th><th>Room</th><th className="right">Pax</th>
-                    <th>Check-in → out</th><th>Stay</th>
-                    <th className="right">Total</th><th className="right">Downpayment</th><th className="right">Walk-in</th><th className="right">Balance</th>
-                    <th>Mode</th><th>Agent</th><th className="right">Commission</th><th>Status</th>
+                    <th>Guest</th><th>Stay</th>
+                    <th className="right">Total</th><th className="right">Paid</th><th className="right">Balance</th>
+                    <th>Agent</th><th>Status</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -112,24 +111,30 @@ export default function Bookings() {
                     const state = commissionState(b);
                     return (
                       <tr key={b.id} onClick={() => setOpenId(b.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpenId(b.id)}>
-                        <td className="date">{fmtShort(b.created_at)}</td>
-                        <td className="sticky-col"><span className="cell-main">{b.guest_name}</span><span className="cell-sub">{b.reference}</span></td>
-                        <td className="nowrap">{b.room_code}</td>
-                        <td className="right num">{b.guests_count}</td>
-                        <td className="date">{fmtShort(b.check_in)} → {fmtShort(b.check_out)}</td>
-                        <td className="nowrap">{stayShort(b)}</td>
-                        <td className="right num"><b>{money(b.total_amount)}</b></td>
-                        <td className="right num">{money(b.downpayment)}</td>
-                        <td className="right num">{money(b.walkin)}</td>
-                        <td className={`right num ${owes ? 'text-red' : 'muted'}`}>{owes ? money(b.balance) : '—'}</td>
-                        <td className="nowrap">{b.payment_mode ? METHODS[b.payment_mode] : <span className="muted">—</span>}</td>
-                        <td className="nowrap">{b.agent_name || <span className="muted">Walk-in</span>}</td>
-                        <td className="right num">
-                          {showFee && b.agent_fee != null
-                            ? <>{money(b.agent_fee)} <Badge tone={COMMISSION_TONE[state]}>{state}</Badge></>
-                            : <span className="muted">—</span>}
+                        <td data-label="Guest" className="cell-guest">
+                          <span className="cell-main">{b.guest_name}</span>
+                          <span className="cell-sub">{b.room_code} · {b.guests_count} pax · {b.reference}</span>
                         </td>
-                        <td><StatusBadge status={b.status} /></td>
+                        <td data-label="Stay">
+                          <span className="nowrap">{fmtShort(b.check_in)} → {fmtShort(b.check_out)}</span>
+                          <span className="cell-sub">{stayShort(b)}</span>
+                        </td>
+                        <td data-label="Total" className="right num"><b>{money(b.total_amount)}</b></td>
+                        <td data-label="Paid" className="right">
+                          <span className="num">DP {money(b.downpayment)}</span>
+                          <span className="cell-sub num">Walk-in {money(b.walkin)}{b.payment_mode ? ` · ${METHODS[b.payment_mode]}` : ''}</span>
+                        </td>
+                        <td data-label="Balance" className={`right num ${owes ? 'text-red' : 'muted'}`}>{owes ? money(b.balance) : '—'}</td>
+                        <td data-label="Agent">
+                          <span>{b.agent_name || <span className="muted">Walk-in</span>}</span>
+                          {showFee && b.agent_fee != null && (
+                            <span className="cell-sub">{money(b.agent_fee)} <Badge tone={COMMISSION_TONE[state]}>{state}</Badge></span>
+                          )}
+                        </td>
+                        <td data-label="Status">
+                          <StatusBadge status={b.status} />
+                          <span className="cell-sub">Received {fmtShort(b.created_at)}</span>
+                        </td>
                       </tr>
                     );
                   })}
@@ -137,14 +142,11 @@ export default function Bookings() {
                 {t && (
                   <tfoot>
                     <tr>
-                      <td colSpan={6}>Total sales <span className="small muted" style={{ fontWeight: 400 }}>(confirmed, checked-in and checked-out)</span></td>
-                      <td className="right num">{money(t.total_amount)}</td>
-                      <td className="right num">{money(t.downpayment)}</td>
-                      <td className="right num">{money(t.walkin)}</td>
-                      <td className={`right num ${Number(t.balance) > 0 ? 'text-red' : ''}`}>{money(t.balance)}</td>
-                      <td colSpan={2} />
-                      <td className="right num">{money(t.agent_fee)}</td>
-                      <td />
+                      <td colSpan={2}>Total sales <span className="cell-sub" style={{ fontWeight: 400 }}>Confirmed, checked-in and checked-out</span></td>
+                      <td data-label="Total" className="right num">{money(t.total_amount)}</td>
+                      <td data-label="Paid" className="right num">DP {money(t.downpayment)}<span className="cell-sub">Walk-in {money(t.walkin)}</span></td>
+                      <td data-label="Balance" className={`right num ${Number(t.balance) > 0 ? 'text-red' : ''}`}>{money(t.balance)}</td>
+                      <td data-label="Commission" colSpan={2} className="num">Commission {money(t.agent_fee)}</td>
                     </tr>
                   </tfoot>
                 )}

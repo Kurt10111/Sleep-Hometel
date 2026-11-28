@@ -181,3 +181,37 @@ a.room-card, a.room-card:hover { color: inherit; text-decoration: none; }
   .period-controls .segmented button { flex: 1; padding: 6px 8px; }
   .period-nav { width: 100%; justify-content: space-between; }
 }
+
+/* ---------- Fitted tables: everything visible without scrolling sideways ---------- */
+.table-fit { table-layout: auto; }
+.table-fit th, .table-fit td { padding: 12px 12px; }
+.table-fit .cell-guest { min-width: 170px; }
+.table-fit .cell-sub .badge { vertical-align: middle; margin-left: 4px; }
+.table-fit td .cell-sub { white-space: normal; }
+
+/* Phones and narrow tablets: each row becomes a card with labelled lines */
+@media (max-width: 820px) {
+  .table-wrap:has(> .table-fit) { overflow-x: visible; }
+  .table-fit, .table-fit tbody, .table-fit tfoot, .table-fit tr, .table-fit td { display: block; width: 100%; }
+  .table-fit thead { display: none; }
+  .table-fit tbody tr { border: 1px solid var(--border); border-radius: 12px; margin: 12px; width: auto; overflow: hidden; }
+  .table-fit td { height: auto; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    padding: 8px 14px; border-bottom: 1px dashed var(--border); text-align: right; white-space: normal; }
+  .table-fit td.right { text-align: right; }
+  .table-fit td::before { content: attr(data-label); flex: none; font-size: 12px; font-weight: 600; letter-spacing: .02em;
+    text-transform: uppercase; color: var(--muted); text-align: left; }
+  .table-fit td > * { text-align: right; }
+  .table-fit td .cell-sub { display: block; }
+  .table-fit td.cell-guest { display: block; text-align: left; background: var(--purple-50); padding: 12px 14px; }
+  .table-fit td.cell-guest::before { content: none; }
+  .table-fit td.cell-guest > * { text-align: left; }
+  .table-fit tbody tr td:last-child { border-bottom: none; }
+  .table-fit tfoot tr { margin: 12px; border-radius: 12px; overflow: hidden; width: auto; }
+  .table-fit tfoot td { border-top: none; white-space: normal; }
+  .table-fit tfoot td:first-child { display: block; text-align: left; }
+}
+/* Small laptops: a little tighter so all seven columns fit beside the sidebar */
+@media (min-width: 821px) and (max-width: 1280px) {
+  .table-fit th, .table-fit td { padding: 10px 8px; font-size: 13.5px; }
+  .table-fit .cell-guest { min-width: 140px; }
+}
