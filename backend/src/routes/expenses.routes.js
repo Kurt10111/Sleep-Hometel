@@ -56,7 +56,7 @@ router.get('/', ah(async (req, res) => {
   const base = `FROM expenses e JOIN expense_categories c ON c.id = e.category_id ${f.sql}`;
   const [[agg]] = await pool.query(`SELECT COUNT(*) AS total, COALESCE(SUM(e.amount),0) AS sum ${base}`, f.params);
   const [rows] = await pool.query(
-    `SELECT e.*, c.code AS category_code, c.name AS category_name, r.code AS room_code, u.full_name AS recorded_by_name
+    `SELECT e.*, EXISTS(SELECT 1 FROM bookings bk WHERE bk.commission_expense_id = e.id) AS from_commission, c.code AS category_code, c.name AS category_name, r.code AS room_code, u.full_name AS recorded_by_name
        FROM expenses e
        JOIN expense_categories c ON c.id = e.category_id
        LEFT JOIN rooms r ON r.id = e.room_id

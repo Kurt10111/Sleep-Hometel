@@ -18,7 +18,7 @@ export default function Expenses() {
   const set = (k) => (v) => { setPage(1); setFilters((f) => ({ ...f, [k]: v })); };
   const manage = can('expenses.manage');
   const owner = can('commissions.manage');
-  const mayTouch = (x) => manage && (owner || !EXPENSE_CATS[x.category_code]?.ownerOnly);
+  const mayTouch = (x) => manage && !x.from_commission && (owner || !EXPENSE_CATS[x.category_code]?.ownerOnly);
   const reload = () => { list.reload(); summary.reload(); };
 
   const remove = async (x) => {

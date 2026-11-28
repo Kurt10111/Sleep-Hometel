@@ -34,7 +34,7 @@ function CommissionPanel({ b, onChanged }) {
   };
   const release = (released) => run(
     () => api(`/bookings/${b.id}/commission-release`, { method: 'POST', body: { released } }),
-    released ? 'Commission marked released' : 'Release undone',
+    released ? 'Commission released and added to Expenses' : 'Release undone and removed from Expenses',
   );
 
   return (
