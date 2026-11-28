@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Search } from 'lucide-react';
+import { BellRing, Plus, Search } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { COMMISSION_TONE, commissionState, fmtShort, METHODS, money, STATUS, stayShort, thisMonth } from '../format';
@@ -8,6 +8,41 @@ import BookingDetail from '../components/BookingDetail';
 import MonthPicker from '../components/MonthPicker';
 import { Badge, Empty, ErrorAlert, Loading, Pager, StatusBadge, useAsync } from '../components/ui';
 
+/** Every pending request, any month: online and agent requests must never hide behind the month filter. */
+function PendingRequests({ onOpen, refreshKey }) {
+  const { data } = useAsync(() => api('/bookings', { query: { status: 'pending', limit: 50 } }), [refreshKey]);
+  if (!data?.data.length) return null;
+  return (
+    <div className="card pending-card" style={{ marginBottom: 20 }}>
+      <div className="card-head">
+        <div className="row" style={{ gap: 10 }}>
+          <BellRing size={18} color="var(--amber)" aria-hidden />
+          <h3>Waiting for confirmation</h3>
+          <Badge tone="amber">{data.total}</Badge>
+        </div>
+        <span className="small muted">New requests from guests and agents, newest first. Click one to confirm or cancel.</span>
+      </div>
+      <div className="table-wrap">
+        <table className="table table-click" style={{ minWidth: 760 }}>
+          <thead><tr><th>Received</th><th>Guest</th><th>Room</th><th>Check-in → out</th><th>Source</th><th className="right">Total</th></tr></thead>
+          <tbody>
+            {data.data.map((b) => (
+              <tr key={b.id} onClick={() => onOpen(b.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onOpen(b.id)}>
+                <td className="date">{fmtShort(b.created_at)}</td>
+                <td><span className="cell-main">{b.guest_name}</span><span className="cell-sub">{b.reference}{b.guest_phone ? ` · ${b.guest_phone}` : ''}</span></td>
+                <td className="nowrap">{b.room_code}</td>
+                <td className="date">{fmtShort(b.check_in)} → {fmtShort(b.check_out)}</td>
+                <td className="nowrap">{b.source === 'online' ? 'Website' : b.source === 'agent' ? 'Agent' : 'Staff'}</td>
+                <td className="right num">{money(b.total_amount)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 /** Bookings ledger: the same columns as the Sleep Hometel spreadsheet. */
 export default function Bookings() {
   const { can, user } = useAuth();
@@ -15,10 +50,12 @@ export default function Bookings() {
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const [openId, setOpenId] = useState(null);
-  const { data, loading, error, reload } = useAsync(
+  const [refresh, setRefresh] = useState(0);
+  const { data, loading, error, reload: reloadList } = useAsync(
     () => api('/bookings', { query: { ...filters, page, limit: 25 } }),
     [filters, page],
   );
+  const reload = () => { reloadList(); setRefresh((n) => n + 1); };
   const set = (k) => (v) => { setPage(1); setFilters((f) => ({ ...f, [k]: v })); };
   const own = !can('bookings.view_all');
   const t = data?.totals;
@@ -34,6 +71,8 @@ export default function Bookings() {
           <button className="btn btn-primary" onClick={() => setCreating(true)}><Plus size={16} /> New booking</button>
         )}
       </div>
+
+      {can('bookings.approve') && <PendingRequests onOpen={setOpenId} refreshKey={refresh} />}
 
       <div className="card">
         <div className="card-head">

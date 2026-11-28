@@ -104,6 +104,8 @@ async function main() {
 
     // Bookings: walk each room's calendar from ~14 months ago to ~6 weeks ahead, leaving random gaps
     const today = d.today();
+    // A booking is received 1-20 days before its stay, but never later than yesterday (no future timestamps)
+    const madeOn = (stay) => { const m = d.addDays(stay, -between(1, 20)); return m < today ? m : d.addDays(today, -between(1, 5)); };
     const start = d.addMonths(d.startOfMonth(today), -13);
     const horizon = d.addDays(today, 45);
     const staff = [userIds.admin, userIds.owner];
@@ -147,7 +149,7 @@ async function main() {
             between(1, room.max), ci, co, nightsBetween(ci, co), room.rate, total, paid,
             paid === 0 ? 'unpaid' : paid < total ? 'partial' : 'paid', status,
             viaAgent ? 'agent' : pick(['walk_in', 'phone', 'online']),
-            agentId || pick(staff), agentId, agentName, agentFee, released, `${d.addDays(cursor, -between(1, 20))} 10:00:00`,
+            agentId || pick(staff), agentId, agentName, agentFee, released, `${madeOn(cursor)} 10:00:00`,
           ],
         );
         if (paid > 0) {

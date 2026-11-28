@@ -87,6 +87,12 @@ const STEPS = [
          FOREIGN KEY (commission_expense_id) REFERENCES expenses(id) ON DELETE SET NULL`,
     ],
   },
+  {
+    // Old demo seeds stamped some bookings as received in the future, which breaks newest-first lists
+    name: 'bookings.no_future_created_at',
+    check: 'SELECT (COUNT(*) = 0) AS n FROM bookings WHERE created_at > NOW()',
+    sql: ["UPDATE bookings SET created_at = DATE_SUB(CURDATE(), INTERVAL 1 + (id % 5) DAY) + INTERVAL 10 HOUR WHERE created_at > NOW()"],
+  },
 ];
 
 async function main() {

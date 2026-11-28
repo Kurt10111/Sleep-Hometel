@@ -207,9 +207,14 @@ async function main() {
       .reduce((s, b) => s + Number(b.total_amount), 0);
     check('ledger totals cover every page', Math.abs(Number(pages.body.totals.total_amount) - sum) < 0.01);
     const early = await mk(admin, d.addDays(ci, 4), d.addDays(ci, 5), { status: 'confirmed' });
-    const top = await call(admin, 'GET', `/bookings?month=${ci.slice(0, 7)}&limit=5`);
+    const top = await call(admin, 'GET', `/bookings?month=${d.addDays(ci, 4).slice(0, 7)}&limit=5`);
     check('newest booking is listed first', top.body.data[0]?.id === early.body?.id,
       `top=${top.body.data[0]?.id} newest=${early.body?.id}`);
+  }
+
+  {
+    const [[fut]] = await pool.query('SELECT COUNT(*) AS n FROM bookings WHERE created_at > NOW()');
+    check('no booking is stamped as received in the future (newest-first stays true)', fut.n === 0, `${fut.n} rows`);
   }
 
   // ---------- commissions tab: inline fees, batch release -> one expense per agent ----------
