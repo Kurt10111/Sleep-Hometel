@@ -146,10 +146,10 @@ export default function Commissions() {
           <Empty title="No agent bookings here">Try another month, agent or state.</Empty>
         ) : data && (
           <div className="table-wrap">
-            <table className="table table-click" style={{ minWidth: 980 }}>
+            <table className="table table-click table-fit">
               <thead>
                 <tr>
-                  <th>Check-in</th><th>Guest</th><th>Agent</th><th>Room</th><th>Stay</th>
+                  <th>Guest</th><th>Agent</th><th>Stay</th>
                   <th className="right">Booking total</th><th className="right">Commission</th><th>State</th>{owner && <th />}
                 </tr>
               </thead>
@@ -159,19 +159,17 @@ export default function Commissions() {
                   const released = !!r.commission_released_at;
                   return (
                     <tr key={r.id} onClick={() => setOpenId(r.id)}>
-                      <td className="date">{fmtShort(r.check_in)}</td>
-                      <td><span className="cell-main">{r.guest_name}</span><span className="cell-sub">{r.reference}</span></td>
-                      <td className="nowrap">{r.agent_name}</td>
-                      <td className="nowrap">{r.room_code}</td>
-                      <td className="nowrap">{stayShort(r)}</td>
-                      <td className="right num">{money(r.total_amount)}</td>
-                      <td className="right num">
+                      <td data-label="Guest" className="cell-guest"><span className="cell-main">{r.guest_name}</span><span className="cell-sub">{r.room_code} · {r.reference}</span></td>
+                      <td data-label="Agent" className="nowrap">{r.agent_name}</td>
+                      <td data-label="Stay"><span className="nowrap">{fmtShort(r.check_in)}</span><span className="cell-sub">{stayShort(r)}</span></td>
+                      <td data-label="Booking total" className="right num">{money(r.total_amount)}</td>
+                      <td data-label="Commission" className="right num">
                         {owner && !released ? <FeeInput row={r} onSaved={reload} />
                           : <b>{r.agent_fee != null ? money(r.agent_fee) : '—'}</b>}
                       </td>
-                      <td><Badge tone={COMMISSION_TONE[state]}>{state}</Badge></td>
+                      <td data-label="State"><Badge tone={COMMISSION_TONE[state]}>{state}</Badge></td>
                       {owner && (
-                        <td className="right nowrap" onClick={(e) => e.stopPropagation()}>
+                        <td data-label="Action" className="right nowrap" onClick={(e) => e.stopPropagation()}>
                           {released ? (
                             <button className="btn btn-ghost btn-sm" onClick={() => undo(r)}><Undo2 size={14} /> Undo</button>
                           ) : (
@@ -187,9 +185,9 @@ export default function Commissions() {
               </tbody>
               <tfoot>
                 <tr>
-                  <td colSpan={6}>{f.agent || 'All agents'} · {t.bookings} booking{t.bookings === 1 ? '' : 's'}</td>
-                  <td className="right num">{money(t.earned)}</td>
-                  <td colSpan={owner ? 2 : 1} className="small">
+                  <td colSpan={4}>{f.agent || 'All agents'} · {t.bookings} booking{t.bookings === 1 ? '' : 's'}</td>
+                  <td data-label="Earned" className="right num">{money(t.earned)}</td>
+                  <td data-label="Released / unpaid" colSpan={owner ? 2 : 1} className="small">
                     <span className="text-green">Released {money(t.released)}</span> · <span className="text-red">Unpaid {money(t.unpaid)}</span>
                   </td>
                 </tr>

@@ -194,7 +194,9 @@ a.room-card, a.room-card:hover { color: inherit; text-decoration: none; }
   .table-wrap:has(> .table-fit) { overflow-x: visible; }
   .table-fit, .table-fit tbody, .table-fit tfoot, .table-fit tr, .table-fit td { display: block; width: 100%; }
   .table-fit thead { display: none; }
-  .table-fit tbody tr { border: 1px solid var(--border); border-radius: 12px; margin: 12px; width: auto; overflow: hidden; }
+  .table-fit tbody tr { border: 1px solid var(--border); border-radius: 12px; margin: 12px; width: auto; overflow: hidden; display: flex; flex-direction: column; }
+  .table-fit td.cell-guest { order: -1; }
+  .table-fit td:empty { display: none; }
   .table-fit td { height: auto; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
     padding: 8px 14px; border-bottom: 1px dashed var(--border); text-align: right; white-space: normal; }
   .table-fit td.right { text-align: right; }

@@ -68,10 +68,10 @@ export default function Expenses() {
         {list.loading && !list.data ? <Loading /> : list.data?.data.length === 0 ? <Empty title="No expenses this month" /> : list.data && (
           <>
             <div className="table-wrap">
-              <table className="table" style={{ minWidth: 720 }}>
+              <table className="table table-fit">
                 <colgroup>
-                  <col style={{ width: 140 }} /><col style={{ width: 190 }} /><col /><col style={{ width: 150 }} />
-                  {manage && <col style={{ width: 110 }} />}
+                  <col style={{ width: 120 }} /><col style={{ width: 170 }} /><col /><col style={{ width: 130 }} />
+                  {manage && <col style={{ width: 100 }} />}
                 </colgroup>
                 <thead>
                   <tr><th>Date</th><th>Category</th><th>Particulars</th><th className="right">Amount</th>{manage && <th className="right">Actions</th>}</tr>
@@ -79,18 +79,18 @@ export default function Expenses() {
                 <tbody>
                   {list.data.data.map((x) => (
                     <tr key={x.id}>
-                      <td className="date">{fmtDate(x.expense_date)}</td>
-                      <td><Badge tone={EXPENSE_CATS[x.category_code]?.ownerOnly ? 'ink' : x.category_code === 'food' ? 'amber' : 'purple'}>{x.category_name}</Badge></td>
-                      <td>{x.notes || x.subcategory || x.payee || <span className="muted">—</span>}</td>
-                      <td className="right num"><b>{money(x.amount)}</b></td>
+                      <td data-label="Date" className="date">{fmtDate(x.expense_date)}</td>
+                      <td data-label="Category"><Badge tone={EXPENSE_CATS[x.category_code]?.ownerOnly ? 'ink' : x.category_code === 'food' ? 'amber' : 'purple'}>{x.category_name}</Badge></td>
+                      <td data-label="Particulars" className="cell-guest"><span className="cell-main">{x.notes || x.subcategory || x.payee || <span className="muted">—</span>}</span>{x.payee && x.notes ? <span className="cell-sub">{x.payee}</span> : null}</td>
+                      <td data-label="Amount" className="right num"><b>{money(x.amount)}</b></td>
                       {manage && (
-                        <td>
+                        <td data-label="Actions">
                           {mayTouch(x) ? (
                             <div className="actions">
                               <button className="btn btn-ghost icon-btn btn-sm" onClick={() => setEditing(x)} aria-label="Edit expense"><Pencil size={15} /></button>
                               <button className="btn btn-ghost icon-btn btn-sm" onClick={() => remove(x)} aria-label="Delete expense"><Trash2 size={15} /></button>
                             </div>
-                          ) : <div className="actions small muted">Owner only</div>}
+                          ) : <div className="actions small muted">{x.from_commission ? 'From Commissions' : 'Owner only'}</div>}
                         </td>
                       )}
                     </tr>
@@ -99,7 +99,7 @@ export default function Expenses() {
                 <tfoot>
                   <tr>
                     <td colSpan={3}>Total{filters.category || filters.q ? ' (filtered)' : ''}</td>
-                    <td className="right num">{money(list.data.sum)}</td>
+                    <td data-label="Total" className="right num">{money(list.data.sum)}</td>
                     {manage && <td />}
                   </tr>
                 </tfoot>
