@@ -151,6 +151,7 @@ CREATE TABLE bookings (
   agent_name         VARCHAR(80)  NULL,                  -- typed agent label when there is no agent user (MITCH, GAB...)
   agent_fee          DECIMAL(12,2) NULL,                 -- commission in pesos, set by the owner (NULL = not set)
   commission_released_at DATETIME NULL,                  -- owner marked the commission paid
+  commission_expense_id INT UNSIGNED NULL,               -- combined agent_commission expense written on release (FK added below expenses)
   inquiry_id         INT UNSIGNED NULL,
   notes              TEXT NULL,
   cancelled_at       DATETIME NULL,
@@ -219,6 +220,9 @@ CREATE TABLE expenses (
   INDEX idx_expenses_date (expense_date),
   INDEX idx_expenses_category_date (category_id, expense_date)
 ) ENGINE=InnoDB;
+
+ALTER TABLE bookings ADD CONSTRAINT fk_bookings_commission_expense
+  FOREIGN KEY (commission_expense_id) REFERENCES expenses(id) ON DELETE SET NULL;
 
 -- Bank deposits recorded by the owner (Cash in Bank)
 CREATE TABLE bank_deposits (

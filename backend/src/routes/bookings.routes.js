@@ -180,6 +180,10 @@ router.patch('/:id', requirePermission('bookings.update', 'bookings.update_own')
   const current = await loadScoped(req);
   const patch = sanitizeCommissionInput(req.user,
     parse(bookingSchema.omit({ status: true, amount_paid: true, payment_method: true, payment_reference: true }).partial(), req.body));
+  // A released commission is already in Expenses: un-release first, then change the fee
+  if (current.commission_released_at && 'agent_fee' in patch && Number(patch.agent_fee) !== Number(current.agent_fee)) {
+    throw ApiError.unprocessable('Un-release the commission before changing it.');
+  }
   // Commission is usually set after the stay, so a commission-only change works on any booking status
   if (Object.keys(patch).length === 1 && 'agent_fee' in patch) {
     await pool.query('UPDATE bookings SET agent_fee = ? WHERE id = ?', [patch.agent_fee, current.id]);
@@ -238,7 +242,7 @@ router.post('/:id/payments', requirePermission('payments.record'), ah(async (req
 /** POST /api/bookings/:id/commission-release { released }: owner marks the agent commission paid */
 router.post('/:id/commission-release', requirePermission('commissions.manage'), ah(async (req, res) => {
   const { released } = parse(z.object({ released: z.boolean() }), req.body);
-  const updated = await svc.setCommissionReleased(Number(req.params.id), released);
+  const updated = await svc.setCommissionReleased(Number(req.params.id), released, { userId: req.user.id });
   audit(req, released ? 'commission.release' : 'commission.unrelease', 'booking', updated.id, { agent_fee: updated.agent_fee });
   res.json(updated);
 }));

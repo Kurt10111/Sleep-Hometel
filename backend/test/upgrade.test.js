@@ -5,7 +5,7 @@ const { STEPS } = require('../src/scripts/upgrade');
 test('upgrade has a guarded step for every schema change', () => {
   const names = STEPS.map((s) => s.name);
   for (const n of ['bookings.agent_name', 'bookings.agent_fee', 'bookings.commission_released_at', 'bank_deposits',
-    'expense_categories', 'roles.permissions', 'settings.monthly_target_sales']) {
+    'expense_categories', 'roles.permissions', 'settings.monthly_target_sales', 'bookings.commission_expense_id']) {
     assert.ok(names.includes(n), n);
   }
   for (const s of STEPS) {

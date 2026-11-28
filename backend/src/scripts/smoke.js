@@ -182,7 +182,7 @@ async function main() {
     check('owner releases commission', !!(await call(owner, 'POST', `/bookings/${id}/commission-release`, { released: true })).body?.commission_released_at);
     const mine = await call(agent, 'GET', `/reports/my-commissions?month=${ci.slice(0, 7)}`);
     check('agent my-commissions counts the released fee', mine.status === 200 && mine.body.released >= 250 && mine.body.rows.some((r) => r.id === id));
-    const [[done]] = await pool.query("SELECT id FROM bookings WHERE status = 'checked_out' AND agent_name IS NOT NULL LIMIT 1");
+    const [[done]] = await pool.query("SELECT id FROM bookings WHERE status = 'checked_out' AND agent_name IS NOT NULL AND commission_released_at IS NULL LIMIT 1");
     const late = await call(owner, 'PATCH', `/bookings/${done.id}`, { agent_fee: 175 });
     check('owner sets commission on a checked-out booking', late.status === 200 && Number(late.body?.agent_fee) === 175, JSON.stringify(late.body));
     const plain = await mk(admin, d.addDays(ci, 1), d.addDays(ci, 2), { status: 'confirmed', agent_name: 'MITCH' });
@@ -210,6 +210,57 @@ async function main() {
     const top = await call(admin, 'GET', `/bookings?month=${ci.slice(0, 7)}&limit=5`);
     check('newest booking is listed first', top.body.data[0]?.id === early.body?.id,
       `top=${top.body.data[0]?.id} newest=${early.body?.id}`);
+  }
+
+  // ---------- commissions tab: inline fees, batch release -> one expense per agent ----------
+  {
+    const s = d.addMonths(`${d.addDays(base, 14).slice(0, 7)}-01`, 1); // whole test inside one month
+    await pool.query('DELETE FROM bookings WHERE room_id = ? AND check_in >= ? AND check_in < ?', [room.id, s, d.addDays(s, 8)]);
+    const tag = `Z${Date.now() % 100000}`;
+    const A = `ALEX${tag}`; const B = `BETH${tag}`;
+    const a1 = (await mk(admin, s, d.addDays(s, 1), { status: 'confirmed', agent_name: A })).body;
+    const a2 = (await mk(admin, d.addDays(s, 1), d.addDays(s, 2), { status: 'confirmed', agent_name: A })).body;
+    const a3 = (await mk(admin, d.addDays(s, 2), d.addDays(s, 3), { status: 'confirmed', agent_name: A })).body;
+    const b1 = (await mk(admin, d.addDays(s, 3), d.addDays(s, 4), { status: 'confirmed', agent_name: B })).body;
+    for (const [bk, fee] of [[a1, 100], [a2, 150], [b1, 70]]) await call(owner, 'PATCH', `/bookings/${bk?.id}`, { agent_fee: fee });
+    const month = s.slice(0, 7);
+    const list = await call(owner, 'GET', `/commissions?month=${month}&agent=${A}`);
+    check('commissions list filters by agent', list.status === 200 && list.body.rows.length === 3 && list.body.rows.every((r) => r.agent_name === A),
+      JSON.stringify(list.body).slice(0, 200));
+    check('commissions totals match rows', list.body?.totals?.earned === 250 && list.body.totals.unpaid === 250 && list.body.totals.bookings === 3);
+    check('commissions agent list includes both agents', [A, B].every((n) => list.body?.agents?.includes(n)));
+    check('admin can view commissions', (await call(admin, 'GET', `/commissions?month=${month}`)).status === 200);
+    check('agent cannot view commissions tab (403)', (await call(agent, 'GET', `/commissions?month=${month}`)).status === 403);
+    check('admin cannot release from commissions tab (403)',
+      (await call(admin, 'POST', '/commissions/release', { booking_ids: [a1.id], payment_method: 'cash' })).status === 403);
+    const before = (await call(owner, 'GET', `/reports/summary?month=${d.today().slice(0, 7)}`)).body;
+    const rel = await call(owner, 'POST', '/commissions/release', { booking_ids: [a1.id, a2.id, a3.id, b1.id], payment_method: 'gcash' });
+    check('release all creates one expense per agent', rel.status === 200 && rel.body.expenses?.length === 2 && rel.body.released === 3,
+      JSON.stringify(rel.body));
+    const expA = rel.body.expenses?.find((e) => e.agent === A);
+    const [[eA]] = await pool.query(
+      `SELECT e.amount, e.payee, e.payment_method, c.code FROM expenses e JOIN expense_categories c ON c.id = e.category_id WHERE e.id = ?`, [expA?.id || 0]);
+    check('combined expense is agent_commission with the summed fees', eA && Number(eA.amount) === 250 && eA.code === 'agent_commission'
+      && eA.payee === A && eA.payment_method === 'gcash', JSON.stringify(eA));
+    const after = (await call(owner, 'GET', `/reports/summary?month=${d.today().slice(0, 7)}`)).body;
+    check('released commission shows in this month\'s expenses',
+      Math.abs(after.agent_incentive_expense - before.agent_incentive_expense - 320) < 0.01, `${before.agent_incentive_expense} -> ${after.agent_incentive_expense}`);
+    const again = await call(owner, 'POST', '/commissions/release', { booking_ids: [a1.id], payment_method: 'cash' });
+    check('releasing an already released booking adds nothing', again.status === 200 && again.body.released === 0 && again.body.expenses.length === 0);
+    check('fee locked once released (422)', (await call(owner, 'PATCH', `/bookings/${a1.id}`, { agent_fee: 999 })).status === 422);
+    check('linked expense cannot be deleted from Expenses (409)', (await call(owner, 'DELETE', `/expenses/${expA?.id}`)).status === 409);
+    check('linked expense cannot be edited from Expenses (409)', (await call(owner, 'PATCH', `/expenses/${expA?.id}`, { amount: 1 })).status === 409);
+    await call(owner, 'POST', `/bookings/${a1.id}/commission-release`, { released: false });
+    const [[eA2]] = await pool.query('SELECT amount FROM expenses WHERE id = ?', [expA?.id || 0]);
+    check('un-release reduces the combined expense', eA2 && Number(eA2.amount) === 150, JSON.stringify(eA2));
+    await call(owner, 'POST', `/bookings/${a2.id}/commission-release`, { released: false });
+    const [[gone]] = await pool.query('SELECT COUNT(*) AS n FROM expenses WHERE id = ?', [expA?.id || 0]);
+    check('un-releasing the last booking deletes the expense', gone.n === 0);
+    const single = await call(owner, 'POST', `/bookings/${a1.id}/commission-release`, { released: true });
+    const [[link]] = await pool.query('SELECT commission_expense_id AS x FROM bookings WHERE id = ?', [a1.id]);
+    check('releasing from the booking panel also writes an expense', single.status === 200 && link.x != null);
+    const unpaid = await call(owner, 'GET', `/commissions?month=${month}&agent=${A}&state=unpaid`);
+    check('state filter shows only unpaid rows', unpaid.body?.rows?.length === 1 && unpaid.body.rows[0].id === a2.id, JSON.stringify(unpaid.body?.rows));
   }
 
   // ---------- sheet summary, deposits, target ----------

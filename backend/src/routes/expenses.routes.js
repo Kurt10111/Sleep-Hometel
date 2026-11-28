@@ -6,6 +6,9 @@ const { authenticate, requirePermission } = require('../middleware/auth');
 const { audit } = require('../services/audit');
 const { isValidDate, addMonths } = require('../utils/dates');
 const { CATEGORY_CODES, assertCategoryAllowed } = require('../services/expenseRules');
+const { isCommissionExpense } = require('../services/commissionRelease');
+
+const LINKED = 'This expense comes from released commissions. Un-release them in Commissions.';
 
 /** `month=YYYY-MM` is shorthand for from = 1st, to = last day of that month. */
 function applyMonth(query) {
@@ -121,6 +124,7 @@ router.patch('/:id', requirePermission('expenses.manage'), ah(async (req, res) =
   const b = parse(expenseSchema.partial(), req.body);
   assertCategoryAllowed(req.user, await codeOf(req.params.id));
   if (b.category) assertCategoryAllowed(req.user, b.category);
+  if (await isCommissionExpense(pool, req.params.id)) throw ApiError.conflict(LINKED);
   const sets = [];
   const params = [];
   for (const [k, v] of Object.entries(b)) {
@@ -139,6 +143,7 @@ router.delete('/:id', requirePermission('expenses.manage'), ah(async (req, res) 
   const [[row]] = await pool.query('SELECT amount, expense_date FROM expenses WHERE id = ?', [req.params.id]);
   if (!row) throw ApiError.notFound('Expense not found');
   assertCategoryAllowed(req.user, await codeOf(req.params.id));
+  if (await isCommissionExpense(pool, req.params.id)) throw ApiError.conflict(LINKED);
   await pool.query('DELETE FROM expenses WHERE id = ?', [req.params.id]);
   audit(req, 'expense.delete', 'expense', req.params.id, row);
   res.json({ ok: true });

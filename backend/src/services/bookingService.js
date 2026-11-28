@@ -272,11 +272,14 @@ async function resolveAgent(conn, data) {
 }
 
 /** Owner marks an agent commission paid (released) or not. */
-async function setCommissionReleased(id, released) {
+/** Single-booking release/un-release; writes or adjusts the agent_commission expense. */
+async function setCommissionReleased(id, released, { userId = null, method = 'cash' } = {}) {
   const [[b]] = await pool.query('SELECT id, agent_fee FROM bookings WHERE id = ?', [id]);
   if (!b) throw ApiError.notFound('Booking not found');
   if (b.agent_fee == null) throw ApiError.unprocessable('Set the commission first.');
-  await pool.query('UPDATE bookings SET commission_released_at = ? WHERE id = ?', [released ? new Date() : null, id]);
+  const { releaseCommissions, unreleaseCommission } = require('./commissionRelease');
+  if (released) await releaseCommissions([id], { userId, method });
+  else await unreleaseCommission(id);
   return getBooking(id);
 }
 

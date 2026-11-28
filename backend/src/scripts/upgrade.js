@@ -78,6 +78,15 @@ const STEPS = [
     check: "SELECT COUNT(*) AS n FROM settings WHERE setting_key = 'monthly_target_sales'",
     sql: ["INSERT IGNORE INTO settings (setting_key, setting_value) VALUES ('monthly_target_sales', '210000')"],
   },
+  {
+    name: 'bookings.commission_expense_id',
+    check: hasColumn('bookings', 'commission_expense_id'),
+    sql: [
+      'ALTER TABLE bookings ADD COLUMN commission_expense_id INT UNSIGNED NULL AFTER commission_released_at',
+      `ALTER TABLE bookings ADD CONSTRAINT fk_bookings_commission_expense
+         FOREIGN KEY (commission_expense_id) REFERENCES expenses(id) ON DELETE SET NULL`,
+    ],
+  },
 ];
 
 async function main() {
