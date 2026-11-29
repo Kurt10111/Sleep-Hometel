@@ -53,19 +53,18 @@ export default function Users() {
         <ErrorAlert error={error} />
         {loading && !data ? <Loading /> : (
           <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>Name</th><th>Role</th><th>Username</th><th className="right">Bookings created</th><th>Last login</th><th>Status</th>{manage && <th />}</tr></thead>
+            <table className="table table-fit">
+              <thead><tr><th>Name</th><th>Role</th><th className="right">Bookings</th><th>Status</th>{manage && <th />}</tr></thead>
               <tbody>
                 {data?.map((u) => (
                   <tr key={u.id}>
-                    <td><b>{u.full_name}</b><div className="small muted">{u.email}</div></td>
-                    <td><Badge tone={ROLE_TONE[u.role]}>{u.role_label}</Badge>{u.role === 'agent' && <div className="small muted">{Number(u.commission_rate)}% commission</div>}</td>
-                    <td>{u.username}</td>
-                    <td className="right num">{u.bookings_created}</td>
-                    <td className="small">{u.last_login_at ? fmtDate(u.last_login_at) : 'Never'}</td>
-                    <td><Badge tone={u.is_active ? 'green' : 'gray'}>{u.is_active ? 'Active' : 'Inactive'}</Badge></td>
+                    <td data-label="Name" className="cell-guest"><span className="cell-main">{u.full_name}</span><span className="cell-sub">@{u.username}{u.email ? ' · ' + u.email : ''}</span></td>
+                    <td data-label="Role"><Badge tone={ROLE_TONE[u.role]}>{u.role_label}</Badge>{u.role === 'agent' && <span className="cell-sub">{Number(u.commission_rate)}% commission</span>}</td>
+                    <td data-label="Bookings" className="right num">{u.bookings_created}</td>
+                    <td data-label="Status"><Badge tone={u.is_active ? 'green' : 'gray'}>{u.is_active ? 'Active' : 'Inactive'}</Badge>
+                      <span className="cell-sub">Last login {u.last_login_at ? fmtDate(u.last_login_at) : 'never'}</span></td>
                     {manage && (
-                      <td className="right" style={{ whiteSpace: 'nowrap' }}>
+                      <td data-label="Actions" className="right nowrap">
                         <button className="btn btn-ghost icon-btn btn-sm" onClick={() => setEditing(u)} aria-label="Edit"><Pencil size={15} /></button>
                         <button className="btn btn-ghost icon-btn btn-sm" onClick={() => setResetting(u)} aria-label="Reset password"><KeyRound size={15} /></button>
                         {u.id !== me.id && <button className="btn btn-ghost btn-sm" onClick={() => toggle(u)}>{u.is_active ? 'Deactivate' : 'Activate'}</button>}

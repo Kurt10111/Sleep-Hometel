@@ -156,17 +156,15 @@ export default function BookingDetail({ id, onClose, onChanged }) {
               </div>
             </div>
             <div className="table-wrap">
-              <table className="table">
-                <thead><tr><th>Date</th><th>Type</th><th>Method</th><th>Received by</th><th className="right">Amount</th></tr></thead>
+              <table className="table table-fit">
+                <thead><tr><th>Date</th><th>Type</th><th className="right">Amount</th></tr></thead>
                 <tbody>
-                  {b.payments.length === 0 && <tr><td colSpan={5} className="muted">No payments yet.</td></tr>}
+                  {b.payments.length === 0 && <tr><td colSpan={3} className="muted cell-guest">No payments yet.</td></tr>}
                   {b.payments.map((p) => (
                     <tr key={p.id}>
-                      <td>{fmtDateTime(p.paid_at)}</td>
-                      <td>{p.kind.replace('_', ' ')}</td>
-                      <td>{METHODS[p.method]}</td>
-                      <td>{p.received_by_name || '—'}</td>
-                      <td className="right num">{money(p.amount)}</td>
+                      <td data-label="Date" className="cell-guest"><span className="cell-main">{fmtDateTime(p.paid_at)}</span>{p.received_by_name && <span className="cell-sub">by {p.received_by_name}</span>}</td>
+                      <td data-label="Type"><span style={{ textTransform: 'capitalize' }}>{p.kind.replace('_', ' ')}</span><span className="cell-sub">{METHODS[p.method]}</span></td>
+                      <td data-label="Amount" className="right num"><b>{money(p.amount)}</b></td>
                     </tr>
                   ))}
                 </tbody>

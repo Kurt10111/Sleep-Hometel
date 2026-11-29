@@ -28,19 +28,16 @@ export default function AuditLog() {
         {loading && !data ? <Loading /> : data && (
           <>
             <div className="table-wrap">
-              <table className="table">
-                <thead><tr><th>When</th><th>User</th><th>Action</th><th>Record</th><th>Details</th><th>IP</th></tr></thead>
+              <table className="table table-fit">
+                <thead><tr><th>When</th><th>User</th><th>Action</th><th>Details</th></tr></thead>
                 <tbody>
                   {data.data.map((a) => (
                     <tr key={a.id}>
-                      <td className="small" style={{ whiteSpace: 'nowrap' }}>{fmtDateTime(a.created_at)}</td>
-                      <td>{a.user_name || <span className="muted">System</span>}</td>
-                      <td><Badge tone={/delete|cancel|deactivate/.test(a.action) ? 'red' : 'purple'}>{a.action}</Badge></td>
-                      <td className="small">{a.entity}{a.entity_id ? ` #${a.entity_id}` : ''}</td>
-                      <td className="small muted" style={{ maxWidth: 380, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {a.details ? JSON.stringify(a.details) : ''}
-                      </td>
-                      <td className="small muted">{a.ip_address}</td>
+                      <td data-label="When" className="cell-guest"><span className="cell-main nowrap">{fmtDateTime(a.created_at)}</span></td>
+                      <td data-label="User">{a.user_name || <span className="muted">System</span>}{a.ip_address && <span className="cell-sub">{a.ip_address}</span>}</td>
+                      <td data-label="Action"><Badge tone={/delete|cancel|deactivate/.test(a.action) ? 'red' : 'purple'}>{a.action}</Badge>
+                        <span className="cell-sub">{a.entity}{a.entity_id ? ' #' + a.entity_id : ''}</span></td>
+                      <td data-label="Details" className="small muted audit-details">{a.details ? JSON.stringify(a.details) : ''}</td>
                     </tr>
                   ))}
                 </tbody>

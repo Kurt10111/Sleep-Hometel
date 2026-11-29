@@ -68,7 +68,7 @@ export default function Settings() {
         </div>
         {roles.loading && !roles.data ? <Loading /> : (
           <div className="table-wrap">
-            <table className="table">
+            <table className="table table-matrix">
               <thead>
                 <tr><th>Permission</th>{roles.data?.map((r) => <th key={r.id} style={{ textAlign: 'center' }}>{r.label}</th>)}</tr>
               </thead>

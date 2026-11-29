@@ -296,8 +296,10 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; }
 .thumb-strip img.active { border-color: var(--purple-600); }
 
 /* ---------- Availability timeline ---------- */
-.timeline { overflow-x: auto; }
-.tl-grid { display: grid; min-width: max-content; }
+.timeline { overflow-x: hidden; }
+.tl-grid { display: grid; min-width: 0; }
+.tl-head { overflow: hidden; }
+.tl-room { overflow: hidden; text-overflow: ellipsis; }
 .tl-head { position: sticky; top: 0; background: var(--surface); font-size: 11px; color: var(--muted); text-align: center; padding: 8px 0; border-bottom: 1px solid var(--border); border-left: 1px solid var(--border); }
 .tl-head.weekend { background: #eef1fa; }
 .tl-head.today { color: var(--purple-700); font-weight: 700; background: var(--purple-100); }

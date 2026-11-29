@@ -33,34 +33,30 @@ export default function Inquiries() {
         <ErrorAlert error={error} />
         {loading && !data ? <Loading /> : data?.length === 0 ? <Empty title="No inquiries">New guest requests will show up here.</Empty> : (
           <div className="table-wrap">
-            <table className="table" style={{ minWidth: 960 }}>
-              <colgroup>
-                <col style={{ width: 120 }} /><col /><col style={{ width: 190 }} /><col style={{ width: 190 }} />
-                <col style={{ width: 70 }} /><col style={{ width: 130 }} /><col style={{ width: 290 }} />
-              </colgroup>
+            <table className="table table-fit">
               <thead>
-                <tr><th>Received</th><th>Guest</th><th>Room</th><th>Dates</th><th className="right">Pax</th><th>Status</th><th className="right">Actions</th></tr>
+                <tr><th>Guest</th><th>Room</th><th>Dates</th><th>Status</th><th className="right">Actions</th></tr>
               </thead>
               <tbody>
                 {data?.map((i) => (
                   <tr key={i.id}>
-                    <td className="date">{fmtDate(i.created_at)}</td>
-                    <td>
+                    <td data-label="Guest" className="cell-guest">
                       <span className="cell-main">{i.guest_name}</span> {i.kind === 'question' && <Badge tone="gray">Question</Badge>}
                       <span className="cell-sub">{[i.guest_phone, i.guest_email].filter(Boolean).join(' · ') || 'No contact given'}</span>
+                      <span className="cell-sub">Received {fmtDate(i.created_at)}</span>
                       {i.notes && <Notes text={i.notes} />}
                     </td>
-                    <td>
+                    <td data-label="Room">
                       {i.room_code ? <><span className="cell-main">{i.room_code}</span><span className="cell-sub">{i.room_name}</span></> : <span className="muted">Any room</span>}
                       {i.room_available === false && <div style={{ marginTop: 6 }}><Badge tone="red">Room now taken</Badge></div>}
                       {i.room_available === true && <div style={{ marginTop: 6 }}><Badge tone="green">Still free</Badge></div>}
                     </td>
-                    <td className="date">{i.check_in ? <>{fmtShort(i.check_in)} → {fmtDate(i.check_out)}</> : <span className="muted">No date</span>}</td>
-                    <td className="right num">{i.guests_count}</td>
-                    <td><Badge tone={TONE[i.status]}>{i.status}</Badge>{i.booking_reference && <span className="cell-sub">{i.booking_reference}</span>}</td>
-                    <td>
+                    <td data-label="Dates">{i.check_in ? <span className="nowrap">{fmtShort(i.check_in)} → {fmtDate(i.check_out)}</span> : <span className="muted">No date</span>}
+                      <span className="cell-sub">{i.guests_count} pax</span></td>
+                    <td data-label="Status"><Badge tone={TONE[i.status]}>{i.status}</Badge>{i.booking_reference && <span className="cell-sub">{i.booking_reference}</span>}</td>
+                    <td data-label="Actions">
                       {['new', 'contacted'].includes(i.status) ? (
-                        <div className="actions">
+                        <div className="actions actions-wrap">
                           {i.status === 'new' && <button className="btn btn-secondary btn-sm" onClick={() => mark(i, 'contacted')}>Contacted</button>}
                           <button className="btn btn-ghost btn-sm" onClick={() => mark(i, 'declined')}>Decline</button>
                           {i.check_in && <button className="btn btn-primary btn-sm" onClick={() => setConverting(i)}>Book</button>}

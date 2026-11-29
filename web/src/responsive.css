@@ -164,6 +164,9 @@ a.room-card, a.room-card:hover { color: inherit; text-decoration: none; }
   .timeline { --tl-room: 92px; }
   .tl-room { padding: 8px; font-size: 13px; }
   .tl-room small { white-space: normal; line-height: 1.2; }
+  .tl-head { font-size: 9px; }
+  .tl-head b { font-size: 11px; }
+  .tl-bar { padding: 0 4px; font-size: 10px; }
 }
 
 /* Grid children may shrink below their content (tables scroll inside .table-wrap instead) */
@@ -216,4 +219,22 @@ a.room-card, a.room-card:hover { color: inherit; text-decoration: none; }
 @media (min-width: 821px) and (max-width: 1280px) {
   .table-fit th, .table-fit td { padding: 10px 8px; font-size: 13.5px; }
   .table-fit .cell-guest { min-width: 140px; }
+}
+
+/* Inquiry action buttons wrap instead of widening the table */
+.actions-wrap { flex-wrap: wrap; justify-content: flex-end; }
+/* Audit details: wrap long JSON instead of pushing the table wider */
+.audit-details { word-break: break-word; max-width: 420px; }
+/* Settings permission grid: tight columns, wraps permission names */
+.table-matrix { table-layout: fixed; width: 100%; }
+.table-matrix th, .table-matrix td { padding: 10px 6px; }
+.table-matrix th:first-child, .table-matrix td:first-child { width: 42%; }
+.table-matrix th { white-space: normal; font-size: 12px; }
+.table-matrix code { word-break: break-all; font-size: 12px; }
+@media (max-width: 820px) {
+  .table-wrap:has(> .table-matrix) { overflow-x: visible; }
+  .table-matrix th, .table-matrix td { padding: 8px 3px; }
+  .table-matrix th { font-size: 10px; }
+  .table-matrix code { font-size: 11px; }
+  .audit-details { max-width: none; }
 }

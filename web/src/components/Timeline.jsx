@@ -1,6 +1,5 @@
 import { addDays, daysBetween, todayStr } from '../format';
 
-const DAY_W = 60;
 const ROW_H = 60;
 const DOW = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
@@ -15,13 +14,13 @@ export default function Timeline({ data, onCellClick, onBookingClick }) {
   const pos = (dt) => {
     const d = daysBetween(from, dt.slice(0, 10));
     const [h, m] = dt.slice(11, 16).split(':').map(Number);
-    return (d + (h + m / 60) / 24) * DAY_W;
+    return d + (h + m / 60) / 24; // in days; bars are placed as % of the row so columns can flex
   };
-  const maxX = days * DAY_W;
+  const maxX = days;
 
   return (
     <div className="timeline">
-      <div className="tl-grid" style={{ gridTemplateColumns: `var(--tl-room, 180px) repeat(${days}, ${DAY_W}px)` }}>
+      <div className="tl-grid" style={{ gridTemplateColumns: `var(--tl-room, 180px) repeat(${days}, minmax(0, 1fr))` }}>
         <div className="tl-head" style={{ position: 'sticky', left: 0, zIndex: 3, textAlign: 'left', paddingLeft: 12 }}>Room</div>
         {dates.map((d) => {
           const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
@@ -50,7 +49,7 @@ function RoomRow({ room, dates, today, bookings, pos, maxX, onCellClick, onBooki
         {room.code}
         <small>{room.name}{blocked ? ` · ${room.status}` : ''}</small>
       </div>
-      <div className="tl-row" style={{ gridColumn: `span ${days}`, height: ROW_H, display: 'grid', gridTemplateColumns: `repeat(${days}, ${DAY_W}px)`, background: blocked ? 'repeating-linear-gradient(45deg,#f6f6f8,#f6f6f8 8px,#f0eff3 8px,#f0eff3 16px)' : undefined }}>
+      <div className="tl-row" style={{ gridColumn: `span ${days}`, height: ROW_H, display: 'grid', gridTemplateColumns: `repeat(${days}, minmax(0, 1fr))`, background: blocked ? 'repeating-linear-gradient(45deg,#f6f6f8,#f6f6f8 8px,#f0eff3 8px,#f0eff3 16px)' : undefined }}>
         {dates.map((d) => {
           const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
           const clickable = !blocked && d >= today && onCellClick;
@@ -66,7 +65,7 @@ function RoomRow({ room, dates, today, bookings, pos, maxX, onCellClick, onBooki
           const right = Math.min(maxX, pos(b.check_out));
           if (right <= 0 || left >= maxX) return null;
           return (
-            <div key={b.id} className={`tl-bar ${b.status}`} style={{ left: left + 2, width: Math.max(right - left - 4, 6) }}
+            <div key={b.id} className={`tl-bar ${b.status}`} style={{ left: `calc(${(left / maxX) * 100}% + 2px)`, width: `max(calc(${((right - left) / maxX) * 100}% - 4px), 6px)` }}
               title={`${b.reference} · ${b.guest_name}\n${b.check_in.slice(0, 16)} → ${b.check_out.slice(0, 16)} (${b.status})`}
               onClick={(e) => { e.stopPropagation(); onBookingClick?.(b); }}>
               {b.guest_name}
