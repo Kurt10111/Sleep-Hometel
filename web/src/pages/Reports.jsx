@@ -54,19 +54,19 @@ export default function Reports() {
           <div className="card">
             <div className="card-head"><h3>Bookings by agent</h3><span className="small muted">Commission is set per booking by the owner</span></div>
             <div className="table-wrap">
-              <table className="table" style={{ minWidth: 640 }}>
+              <table className="table table-fit">
                 <thead>
                   <tr><th>Agent</th><th className="right">Bookings</th><th className="right">Sales</th><th className="right">Commission</th><th className="right">Released</th></tr>
                 </thead>
                 <tbody>
-                  {sales.data.byAgent.length === 0 && <tr><td colSpan={5} className="muted">No bookings this month.</td></tr>}
+                  {sales.data.byAgent.length === 0 && <tr><td colSpan={5} className="muted cell-guest">No bookings this month.</td></tr>}
                   {sales.data.byAgent.map((a) => (
                     <tr key={a.agent_name}>
-                      <td className="cell-main">{a.agent_name}</td>
-                      <td className="right num">{a.bookings}</td>
-                      <td className="right num"><b>{money(a.gross)}</b></td>
-                      <td className="right num">{money(a.commission)}</td>
-                      <td className="right num">{money(a.released)}</td>
+                      <td data-label="Agent" className="cell-guest"><span className="cell-main">{a.agent_name}</span></td>
+                      <td data-label="Bookings" className="right num">{a.bookings}</td>
+                      <td data-label="Sales" className="right num"><b>{money(a.gross)}</b></td>
+                      <td data-label="Commission" className="right num">{money(a.commission)}</td>
+                      <td data-label="Released" className="right num">{money(a.released)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -116,16 +116,16 @@ function DepositsModal({ month, onClose, onChanged }) {
           <div className="span-2"><button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Record deposit'}</button></div>
         </form>
         <div className="table-wrap">
-          <table className="table">
+          <table className="table table-fit">
             <thead><tr><th>Date</th><th>Notes</th><th className="right">Amount</th><th /></tr></thead>
             <tbody>
-              {list.data?.length === 0 && <tr><td colSpan={4} className="muted">No deposits this month.</td></tr>}
+              {list.data?.length === 0 && <tr><td colSpan={4} className="muted cell-guest">No deposits this month.</td></tr>}
               {list.data?.map((dep) => (
                 <tr key={dep.id}>
-                  <td className="date">{fmtDate(dep.deposit_date)}</td>
-                  <td>{dep.notes || <span className="muted">—</span>}</td>
-                  <td className="right num"><b>{money(dep.amount)}</b></td>
-                  <td><div className="actions"><button className="btn btn-ghost icon-btn btn-sm" onClick={() => remove(dep)} aria-label="Delete deposit"><Trash2 size={15} /></button></div></td>
+                  <td data-label="Date" className="date cell-guest"><span className="cell-main">{fmtDate(dep.deposit_date)}</span></td>
+                  <td data-label="Notes">{dep.notes || <span className="muted">—</span>}</td>
+                  <td data-label="Amount" className="right num"><b>{money(dep.amount)}</b></td>
+                  <td data-label="Action"><div className="actions"><button className="btn btn-ghost icon-btn btn-sm" onClick={() => remove(dep)} aria-label="Delete deposit"><Trash2 size={15} /></button></div></td>
                 </tr>
               ))}
             </tbody>

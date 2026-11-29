@@ -38,22 +38,20 @@ function AgentCommissions({ onOpen }) {
           <div className="card">
             {data.rows.length === 0 ? <Empty title="No bookings credited to you this month." /> : (
               <div className="table-wrap">
-                <table className="table table-click" style={{ minWidth: 760 }}>
+                <table className="table table-click table-fit">
                   <thead>
-                    <tr><th>Date</th><th>Guest</th><th>Room</th><th>Stay</th><th className="right">Total</th><th className="right">Commission</th><th>State</th></tr>
+                    <tr><th>Guest</th><th>Stay</th><th className="right">Total</th><th className="right">Commission</th><th>State</th></tr>
                   </thead>
                   <tbody>
                     {data.rows.map((r) => {
                       const state = commissionState(r);
                       return (
                         <tr key={r.id} onClick={() => onOpen(r.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onOpen(r.id)}>
-                          <td className="date">{fmtShort(r.check_in)}</td>
-                          <td className="cell-main">{r.guest_name}</td>
-                          <td className="nowrap">{r.room_code}</td>
-                          <td className="nowrap">{stayShort(r)}</td>
-                          <td className="right num">{money(r.total_amount)}</td>
-                          <td className="right num"><b>{r.agent_fee != null ? money(r.agent_fee) : '—'}</b></td>
-                          <td><Badge tone={COMMISSION_TONE[state]}>{state}</Badge></td>
+                          <td data-label="Guest" className="cell-guest"><span className="cell-main">{r.guest_name}</span><span className="cell-sub">{r.room_code}</span></td>
+                          <td data-label="Stay"><span className="nowrap">{fmtShort(r.check_in)}</span><span className="cell-sub">{stayShort(r)}</span></td>
+                          <td data-label="Total" className="right num">{money(r.total_amount)}</td>
+                          <td data-label="Commission" className="right num"><b>{r.agent_fee != null ? money(r.agent_fee) : '—'}</b></td>
+                          <td data-label="State"><Badge tone={COMMISSION_TONE[state]}>{state}</Badge></td>
                         </tr>
                       );
                     })}
@@ -139,16 +137,14 @@ export default function Dashboard() {
         </div>
         {data?.upcoming.length === 0 ? <Empty title="No upcoming bookings" /> : (
           <div className="table-wrap">
-            <table className="table table-click">
-              <thead><tr><th>Reference</th><th>Guest</th><th>Room</th><th>Stay</th><th>Status</th></tr></thead>
+            <table className="table table-click table-fit">
+              <thead><tr><th>Guest</th><th>Stay</th><th>Status</th></tr></thead>
               <tbody>
                 {data?.upcoming.map((b) => (
-                  <tr key={b.id} onClick={() => setOpenId(b.id)}>
-                    <td><b>{b.reference}</b></td>
-                    <td>{b.guest_name}</td>
-                    <td>{b.room_code}</td>
-                    <td>{fmtShort(b.check_in)} → {fmtDate(b.check_out)}</td>
-                    <td><StatusBadge status={b.status} /></td>
+                  <tr key={b.id} onClick={() => setOpenId(b.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpenId(b.id)}>
+                    <td data-label="Guest" className="cell-guest"><span className="cell-main">{b.guest_name}</span><span className="cell-sub">{b.room_code} · {b.reference}</span></td>
+                    <td data-label="Stay"><span className="nowrap">{fmtShort(b.check_in)} → {fmtDate(b.check_out)}</span><span className="cell-sub">{stayShort(b)}</span></td>
+                    <td data-label="Status"><StatusBadge status={b.status} /></td>
                   </tr>
                 ))}
               </tbody>
