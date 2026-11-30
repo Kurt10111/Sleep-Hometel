@@ -16,6 +16,14 @@
 const { withTransaction, pool } = require('../config/db');
 const { ApiError } = require('../utils/http');
 const { capacityOf, getFees, quote } = require('./pricing');
+const { surchargesFor, minNightsError, canBypassMinNights } = require('./rateRules');
+
+/** Refuse stays below the hotel-wide minimum, except for the owner. */
+function enforceMinNights(q, fees, actor) {
+  if (canBypassMinNights(actor)) return;
+  const msg = minNightsError(q, fees.min_nights);
+  if (msg) throw ApiError.unprocessable(msg);
+}
 
 const ACTIVE_STATUSES = ['pending', 'confirmed', 'checked_in'];
 const REVENUE_STATUSES = ['confirmed', 'checked_in', 'checked_out'];
@@ -118,7 +126,9 @@ async function createBooking(data, actor, opts = {}) {
       data.rate_per_night ? { ...room, rate_per_night: data.rate_per_night } : room,
       { check_in: data.check_in, check_out: data.check_out, guests_count: data.guests_count, extra_bedding: data.extra_bedding || 0, pets: data.pets || 0 },
       fees,
+      await surchargesFor(room.id, data.check_in, data.check_out, conn),
     );
+    enforceMinNights(q, fees, actor);
     const { nights, rate } = q;
     const total = round2(data.total_amount ?? q.total);
     const paid = data.amount_paid || 0;
@@ -131,12 +141,12 @@ async function createBooking(data, actor, opts = {}) {
       try {
         const [r] = await conn.query(
           `INSERT INTO bookings (reference, room_id, guest_name, guest_email, guest_phone, guests_count,
-              check_in, check_out, stay_type, nights, extra_bedding, pets, discount, rate_per_night, total_amount, amount_paid, payment_status,
+              check_in, check_out, stay_type, nights, extra_bedding, pets, discount, holiday_charge, rate_per_night, total_amount, amount_paid, payment_status,
               status, source, booked_by_user_id, agent_id, agent_name, agent_fee, inquiry_id, notes)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           [
             makeReference(), room.id, data.guest_name, data.guest_email || null, data.guest_phone || null, data.guests_count,
-            data.check_in, data.check_out, q.stay_type, nights, q.extra_bedding, q.pets, q.discount, rate, total, paid, paymentStatus(total, paid),
+            data.check_in, data.check_out, q.stay_type, nights, q.extra_bedding, q.pets, q.discount, q.holiday_charge, rate, total, paid, paymentStatus(total, paid),
             status, data.source || 'walk_in', actor.id || null, data.agent_id || null, data.agent_name || null, data.agent_fee ?? null,
             data.inquiry_id || null, data.notes || null,
           ],
@@ -189,22 +199,26 @@ async function updateBooking(id, patch, actor) {
       || next.guests_count !== current.guests_count || next.extra_bedding !== current.extra_bedding
       || Number(next.pets || 0) !== Number(current.pets || 0);
     const keepRate = next.room_id === current.room_id && patch.rate_per_night == null;
+    const fees = await getFees(conn);
     const q = quote(
       { ...room, rate_per_night: patch.rate_per_night ?? (keepRate && current.stay_type === '22h' ? current.rate_per_night : room.rate_per_night) },
       { check_in: next.check_in, check_out: next.check_out, guests_count: next.guests_count, extra_bedding: next.extra_bedding || 0, pets: next.pets || 0 },
-      await getFees(conn),
+      fees,
+      await surchargesFor(next.room_id, next.check_in, next.check_out, conn),
     );
+    if (datesChanged) enforceMinNights(q, fees, actor);
     const { nights, rate } = repriced ? q : { nights: current.nights, rate: current.rate_per_night };
     const total = round2(patch.total_amount ?? (repriced ? q.total : current.total_amount));
 
     await conn.query(
       `UPDATE bookings SET room_id=?, guest_name=?, guest_email=?, guest_phone=?, guests_count=?, check_in=?, check_out=?,
-              stay_type=?, nights=?, extra_bedding=?, pets=?, discount=?, rate_per_night=?, total_amount=?, payment_status=?, agent_id=?,
+              stay_type=?, nights=?, extra_bedding=?, pets=?, discount=?, holiday_charge=?, rate_per_night=?, total_amount=?, payment_status=?, agent_id=?,
               agent_name=?, agent_fee=?, source=?, notes=?
         WHERE id = ?`,
       [
         next.room_id, next.guest_name, next.guest_email, next.guest_phone, next.guests_count, next.check_in, next.check_out,
         repriced ? q.stay_type : current.stay_type, nights, repriced ? q.extra_bedding : current.extra_bedding, repriced ? q.pets : current.pets, repriced ? q.discount : current.discount,
+        repriced ? q.holiday_charge : current.holiday_charge,
         rate, total, paymentStatus(total, current.amount_paid), next.agent_id, next.agent_name || null, next.agent_fee ?? null, next.source, next.notes, id,
       ],
     );

@@ -7,12 +7,13 @@ const { ah, parse, ApiError } = require('../utils/http');
 const { withImages } = require('./rooms.routes');
 const { ACTIVE_STATUSES, createBooking } = require('../services/bookingService');
 const { capacityOf, getFees, quote, stayWindow } = require('../services/pricing');
+const { surchargesBetween, minNightsError } = require('../services/rateRules');
 const { addDays, hoursBetween, isValidDate, now, today } = require('../utils/dates');
 
 const requestLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
 const PUBLIC_SETTINGS = ['business_name', 'currency', 'default_check_in_time', 'default_check_out_time', 'contact_phone', 'contact_email', 'address', 'map_location',
   'tiktok', 'tiktok_url', 'facebook_url', 'extra_pax_fee', 'extra_bedding_fee', 'extension_hour_fee', 'security_deposit', 'pet_fee',
-  'long_stay_discount_percent', 'long_stay_min_nights'];
+  'long_stay_discount_percent', 'long_stay_min_nights', 'min_nights'];
 const ROOM_COLS = 'id, code, name, room_type, description, amenities, rate_per_night, rate_12h, max_occupancy, max_capacity';
 const ORDER = 'ORDER BY CAST(SUBSTRING(code, 2) AS UNSIGNED), code';
 const MAX_NIGHTS = 30;
@@ -88,6 +89,11 @@ router.get('/search', ah(async (req, res) => {
   );
   const taken = new Set(busy.map((r) => r.room_id));
   const fees = await getFees();
+  const nights = s.stay_type === '12h' ? 0 : s.stay_type === 'custom'
+    ? Math.max(1, Math.floor((hoursBetween(win.check_in, win.check_out) + 2) / 24)) : s.nights;
+  const tooShort = minNightsError({ stay_type: s.stay_type === '12h' ? '12h' : '22h', nights }, fees.min_nights);
+  if (tooShort) throw ApiError.unprocessable(tooShort);
+  const rulesFor = await surchargesBetween(win.check_in, win.check_out);
   const list = (await withImages(rooms)).map((r) => {
     const cap = capacityOf(r);
     const fit = s.guests <= r.max_occupancy ? 'standard' : s.guests <= cap ? 'extra' : 'too_small';
@@ -97,11 +103,9 @@ router.get('/search', ah(async (req, res) => {
       fit,
       available: !taken.has(r.id),
       // Price with no bed sets (cheapest); the guest can add bed sets in the next step
-      quote: fit === 'too_small' ? null : quote(r, { ...win, guests_count: s.guests, extra_bedding: 0 }, fees),
+      quote: fit === 'too_small' ? null : quote(r, { ...win, guests_count: s.guests, extra_bedding: 0 }, fees, rulesFor(r.id)),
     };
   });
-  const nights = s.stay_type === '12h' ? 0 : s.stay_type === 'custom'
-    ? Math.max(1, Math.floor((hoursBetween(win.check_in, win.check_out) + 2) / 24)) : s.nights;
   res.json({ ...win, stay_type: s.stay_type, nights, guests: s.guests, fees, rooms: list });
 }));
 

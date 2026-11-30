@@ -167,9 +167,10 @@ export default function BookingForm({ booking, initial = {}, onClose, onSaved })
               avail.available ? (
                 <div className="alert alert-success">
                   <div className="row"><CheckCircle2 size={16} /> <b>Room is free.</b> {q && <>{q.stay_type === '12h' ? '12-hour stay' : `${q.nights} night${q.nights > 1 ? 's' : ''}`} · <b>{money(total)}</b></>}</div>
-                  {q && (q.extension_hours > 0 || q.extras > 0 || q.pet_charge > 0 || q.discount > 0) && (
+                  {avail.min_nights_error && <div className="small" style={{ marginTop: 4, color: 'var(--red)' }}>{avail.min_nights_error}</div>}
+                  {q && (q.holiday_charge > 0 || q.extension_hours > 0 || q.extras > 0 || q.pet_charge > 0 || q.discount > 0) && (
                     <div className="small" style={{ marginTop: 4 }}>
-                      {money(q.base)} stay{q.extension_hours > 0 && ` + ${q.extension_hours} h extension ${money(q.extension)}`}{q.extras > 0 && ` + ${q.extra_guests} extra guest${q.extra_guests > 1 ? 's' : ''} ${money(q.extras)}`}{q.pet_charge > 0 && ` + ${q.pets} pet${q.pets > 1 ? 's' : ''} ${money(q.pet_charge)}`}{q.discount > 0 && ` − ${q.discount_percent}% long-stay discount ${money(q.discount)}`}
+                      {money(q.base)} stay{q.holiday_charge > 0 && ` + holiday rate ${money(q.holiday_charge)}`}{q.extension_hours > 0 && ` + ${q.extension_hours} h extension ${money(q.extension)}`}{q.extras > 0 && ` + ${q.extra_guests} extra guest${q.extra_guests > 1 ? 's' : ''} ${money(q.extras)}`}{q.pet_charge > 0 && ` + ${q.pets} pet${q.pets > 1 ? 's' : ''} ${money(q.pet_charge)}`}{q.discount > 0 && ` − ${q.discount_percent}% long-stay discount ${money(q.discount)}`}
                     </div>
                   )}
                 </div>

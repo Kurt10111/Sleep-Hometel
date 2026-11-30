@@ -133,7 +133,7 @@ export default function BookingDetail({ id, onClose, onChanged }) {
               <div><span className="muted">Room</span><br /><b>{b.room_code}</b> · {b.room_name}</div>
               <div><span className="muted">Check-in</span><br />{fmtDateTime(b.check_in)}</div>
               <div><span className="muted">Check-out</span><br />{fmtDateTime(b.check_out)}</div>
-              <div><span className="muted">Length / guests</span><br />{stayLabel(b)} · {b.guests_count} guest{b.guests_count > 1 ? 's' : ''}{b.extra_bedding > 0 ? ` · ${b.extra_bedding} extra bed set${b.extra_bedding > 1 ? 's' : ''}` : ''}{b.pets > 0 ? ` · ${b.pets} small pet${b.pets > 1 ? 's' : ''}` : ''}{Number(b.discount) > 0 ? ` · long-stay discount −${money(b.discount)}` : ''}</div>
+              <div><span className="muted">Length / guests</span><br />{stayLabel(b)} · {b.guests_count} guest{b.guests_count > 1 ? 's' : ''}{b.extra_bedding > 0 ? ` · ${b.extra_bedding} extra bed set${b.extra_bedding > 1 ? 's' : ''}` : ''}{b.pets > 0 ? ` · ${b.pets} small pet${b.pets > 1 ? 's' : ''}` : ''}{Number(b.holiday_charge) > 0 ? ` · holiday rate +${money(b.holiday_charge)}` : ''}{Number(b.discount) > 0 ? ` · long-stay discount −${money(b.discount)}` : ''}</div>
             </div>
             <div className="card card-pad stack" style={{ gap: 8 }}>
               <h3>Guest</h3>

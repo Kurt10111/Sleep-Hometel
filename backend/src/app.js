@@ -23,6 +23,7 @@ app.use('/api/rooms', require('./routes/rooms.routes'));
 app.use('/api/bookings', require('./routes/bookings.routes'));
 app.use('/api/expenses', require('./routes/expenses.routes'));
 app.use('/api/commissions', require('./routes/commissions.routes'));
+app.use('/api/rates', require('./routes/rates.routes'));
 app.use('/api/reports', require('./routes/reports.routes'));
 app.use('/api/inquiries', require('./routes/inquiries.routes'));
 app.use('/api/admin', require('./routes/admin.routes'));

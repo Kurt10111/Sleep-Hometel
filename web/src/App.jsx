@@ -1,6 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import {
-  BedDouble, CalendarCheck, CalendarRange, HandCoins, Inbox, LayoutDashboard, Receipt,
+  BedDouble, CalendarCheck, CalendarHeart, CalendarRange, HandCoins, Inbox, LayoutDashboard, Receipt,
   Settings as SettingsIcon, ShieldCheck, TrendingUp, Users as UsersIcon,
 } from 'lucide-react';
 import { RequireAuth } from './auth';
@@ -16,6 +16,7 @@ import Availability from './pages/Availability';
 import Rooms from './pages/Rooms';
 import Expenses from './pages/Expenses';
 import Commissions from './pages/Commissions';
+import Rates from './pages/Rates';
 import Reports from './pages/Reports';
 import Inquiries from './pages/Inquiries';
 import Users from './pages/Users';
@@ -32,6 +33,7 @@ export const NAV = [
   { path: 'reports', label: 'Sales Report', icon: TrendingUp, element: <Reports />, perms: ['reports.view'] },
   { path: 'expenses', label: 'Expenses', icon: Receipt, element: <Expenses />, perms: ['expenses.view'] },
   { path: 'commissions', label: 'Commissions', icon: HandCoins, element: <Commissions />, perms: ['commissions.manage', 'reports.view'] },
+  { path: 'rates', label: 'Holiday rates', icon: CalendarHeart, element: <Rates />, perms: ['rates.request', 'rates.approve'], badge: 'rates' },
   { section: 'System' },
   { path: 'rooms', label: 'Rooms & Rates', icon: BedDouble, element: <Rooms />, perms: ['rooms.manage'] },
   { path: 'users', label: 'Users & Roles', icon: UsersIcon, element: <Users />, perms: ['users.manage', 'users.view'] },

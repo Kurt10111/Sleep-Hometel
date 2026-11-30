@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, Link } from 'react-router-dom';
 import { ExternalLink, Hotel, LogOut, Menu } from 'lucide-react';
 import { useAuth } from '../auth';
+import { api } from '../api';
 import { NAV } from '../App';
 
 export default function Layout() {
@@ -13,6 +14,13 @@ export default function Layout() {
   const items = visible.filter((n, i) => !n.section || (visible[i + 1] && !visible[i + 1].section));
   const current = NAV.find((n) => n.path && location.pathname.startsWith(`/app/${n.path}`));
   const initials = user.full_name.split(' ').map((w) => w[0]).slice(0, 2).join('');
+  // Owner sees how many rate requests wait for approval; refreshed on every page change
+  const [ratesPending, setRatesPending] = useState(0);
+  const approver = can('rates.approve');
+  useEffect(() => {
+    if (!approver) return;
+    api('/rates/pending-count').then((r) => setRatesPending(r.pending)).catch(() => {});
+  }, [approver, location.pathname]);
 
   return (
     <div className="shell">
@@ -28,6 +36,7 @@ export default function Layout() {
             return (
               <NavLink key={n.path} to={`/app/${n.path}`}>
                 <Icon size={17} /> {n.label}
+                {n.badge === 'rates' && ratesPending > 0 && <span className="nav-count" aria-label={`${ratesPending} waiting for approval`}>{ratesPending}</span>}
               </NavLink>
             );
           })}

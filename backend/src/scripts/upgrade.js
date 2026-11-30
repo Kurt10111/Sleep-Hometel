@@ -93,6 +93,46 @@ const STEPS = [
     check: 'SELECT (COUNT(*) = 0) AS n FROM bookings WHERE created_at > NOW()',
     sql: ["UPDATE bookings SET created_at = DATE_SUB(CURDATE(), INTERVAL 1 + (id % 5) DAY) + INTERVAL 10 HOUR WHERE created_at > NOW()"],
   },
+  {
+    name: 'rate_rules',
+    check: "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'rate_rules'",
+    sql: [`CREATE TABLE rate_rules (
+      id           INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      kind         ENUM('holiday','min_nights') NOT NULL,
+      name         VARCHAR(120) NULL,
+      start_date   DATE NULL,
+      end_date     DATE NULL,
+      amount       DECIMAL(12,2) NULL,
+      room_ids     JSON NULL,
+      min_nights   TINYINT UNSIGNED NULL,
+      status       ENUM('pending','approved','rejected','off') NOT NULL DEFAULT 'pending',
+      requested_by INT UNSIGNED NULL,
+      decided_by   INT UNSIGNED NULL,
+      decided_at   DATETIME NULL,
+      created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_rate_rules_requested FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL,
+      CONSTRAINT fk_rate_rules_decided FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL,
+      INDEX idx_rate_rules_active (kind, status, start_date, end_date)
+    ) ENGINE=InnoDB`, "INSERT IGNORE INTO settings (setting_key, setting_value) VALUES ('min_nights', '0')"],
+  },
+  {
+    name: 'bookings.holiday_charge',
+    check: hasColumn('bookings', 'holiday_charge'),
+    sql: ['ALTER TABLE bookings ADD COLUMN holiday_charge DECIMAL(12,2) NOT NULL DEFAULT 0 AFTER discount'],
+  },
+  {
+    // Admin tracks sales and expenses only; holiday rates and minimum nights need the owner's approval
+    name: 'roles.finance_admin',
+    check: `SELECT (COALESCE((SELECT JSON_CONTAINS(permissions, '"rates.approve"') FROM roles WHERE name = 'owner'), 1) = 1
+             AND COALESCE((SELECT JSON_CONTAINS(permissions, '"rates.request"') FROM roles WHERE name = 'admin'), 1) = 1
+             AND COALESCE((SELECT JSON_CONTAINS(permissions, '"rooms.view"') FROM roles WHERE name = 'admin'), 0) = 0) AS n`,
+    sql: [
+      `UPDATE roles SET permissions = JSON_ARRAY('dashboard.view','bookings.view_all','expenses.view','expenses.manage','reports.view','rates.request')
+        WHERE name = 'admin'`,
+      `UPDATE roles SET permissions = JSON_ARRAY_APPEND(JSON_ARRAY_APPEND(permissions, '$', 'rates.request'), '$', 'rates.approve')
+        WHERE name = 'owner' AND NOT JSON_CONTAINS(permissions, '"rates.approve"')`,
+    ],
+  },
 ];
 
 async function main() {

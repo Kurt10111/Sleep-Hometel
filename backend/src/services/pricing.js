@@ -15,19 +15,21 @@
  *   extras    = per extra guest above the room's standard occupancy, ONCE for the whole stay:
  *               full set (bed, pillow, blanket) or no beddings
  *   pets      = small pets only, per pet, ONCE for the whole stay
- *   discount  = long-stay discount: long_stay_discount_percent off the room charge (base)
+ *   holiday   = approved holiday rates: + amount for each night inside the rule's dates
+ *               (a 12h stay pays it once for its check-in date); overlapping rules use the bigger amount
+ *   discount  = long-stay discount: long_stay_discount_percent off the room charge (base + holiday)
  *               when the stay is long_stay_min_nights nights or more (both set by the superadmin)
  */
 const { pool } = require('../config/db');
-const { addHours, hoursBetween } = require('../utils/dates');
+const { addDays, addHours, hoursBetween } = require('../utils/dates');
 
 const CHECK_IN_TIME = '14:00';
 const CHECK_OUT_TIME = '12:00';
 const FEE_KEYS = ['extra_pax_fee', 'extra_bedding_fee', 'extension_hour_fee', 'security_deposit', 'pet_fee',
-  'long_stay_discount_percent', 'long_stay_min_nights'];
+  'long_stay_discount_percent', 'long_stay_min_nights', 'min_nights'];
 const DEFAULT_FEES = {
   extra_pax_fee: 150, extra_bedding_fee: 280, extension_hour_fee: 150, security_deposit: 200, pet_fee: 150,
-  long_stay_discount_percent: 10, long_stay_min_nights: 3,
+  long_stay_discount_percent: 10, long_stay_min_nights: 3, min_nights: 0,
 };
 
 async function getFees(conn = pool) {
@@ -55,7 +57,15 @@ function stayWindow({ stay_type, date, time, nights = 1, out_date, out_time }) {
  * Price a stay in `room` from exact datetimes.
  * @returns {{stay_type, nights, hours, extension_hours, base, extension, extra_guests, extra_bedding, extras, total, deposit, fees}}
  */
-function quote(room, { check_in, check_out, guests_count = 1, extra_bedding = 0, pets = 0 }, fees = DEFAULT_FEES) {
+/** Holiday charge for a stay: the biggest matching rule amount for each night (or once for a 12h stay). */
+function holidayCharge(stay_type, nights, check_in, surcharges = []) {
+  if (!surcharges.length) return 0;
+  const first = check_in.slice(0, 10);
+  const dates = stay_type === '12h' ? [first] : Array.from({ length: nights }, (_, i) => addDays(first, i));
+  return dates.reduce((sum, d) => sum + Math.max(0, ...surcharges.filter((r) => r.start_date <= d && d <= r.end_date).map((r) => Number(r.amount))), 0);
+}
+
+function quote(room, { check_in, check_out, guests_count = 1, extra_bedding = 0, pets = 0 }, fees = DEFAULT_FEES, surcharges = []) {
   const hours = Math.round(hoursBetween(check_in, check_out) * 100) / 100;
   const rate22 = Number(room.rate_per_night);
   const rate12 = room.rate_12h ? Number(room.rate_12h) : null;
@@ -90,11 +100,12 @@ function quote(room, { check_in, check_out, guests_count = 1, extra_bedding = 0,
   const pct = Math.min(Math.max(Number(fees.long_stay_discount_percent) || 0, 0), 90);
   const minNights = Math.max(Number(fees.long_stay_min_nights) || 0, 1);
   const discount_percent = stay_type === '22h' && pct > 0 && nights >= minNights ? pct : 0;
-  const discount = Math.round(base * discount_percent / 100);
+  const holiday_charge = holidayCharge(stay_type, nights, check_in, surcharges);
+  const discount = Math.round((base + holiday_charge) * discount_percent / 100);
   return {
-    stay_type, nights, hours, extension_hours, base, extension,
+    stay_type, nights, hours, extension_hours, base, holiday_charge, extension,
     extra_guests, extra_bedding: bedding, extras, pets: petCount, pet_charge, discount, discount_percent,
-    total: base + extension + extras + pet_charge - discount,
+    total: base + holiday_charge + extension + extras + pet_charge - discount,
     deposit: fees.security_deposit,
     rate: stay_type === '12h' ? rate12 : rate22,
   };

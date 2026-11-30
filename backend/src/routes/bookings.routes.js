@@ -7,6 +7,7 @@ const { audit } = require('../services/audit');
 const svc = require('../services/bookingService');
 const d = require('../utils/dates');
 const { capacityOf, getFees, quote } = require('../services/pricing');
+const { surchargesFor, minNightsError, canBypassMinNights } = require('../services/rateRules');
 const { sanitizeCommissionInput, hideCommission } = require('../services/commission');
 
 const { toSqlDateTime } = d;
@@ -137,12 +138,14 @@ router.get('/check-availability', requirePermission('rooms.view'), ah(async (req
   const result = await svc.checkAvailability(Number(req.query.room_id), checkIn, checkOut, Number(req.query.exclude_id) || null);
   const [[room]] = await pool.query('SELECT * FROM rooms WHERE id = ?', [req.query.room_id]);
   if (!room) throw ApiError.notFound('Room not found');
+  const fees = await getFees();
   const q = quote(room, {
     check_in: checkIn, check_out: checkOut,
     guests_count: Number(req.query.guests_count) || 1, extra_bedding: Number(req.query.extra_bedding) || 0, pets: Number(req.query.pets) || 0,
-  }, await getFees());
+  }, fees, await surchargesFor(room.id, checkIn, checkOut));
   res.json({
     quote: { ...q, capacity: capacityOf(room) },
+    min_nights_error: canBypassMinNights(req.user) ? null : minNightsError(q, fees.min_nights),
     available: result.available,
     conflicts: result.conflicts.map(({ reference, check_in, check_out, status }) => ({ reference, check_in, check_out, status })),
   });

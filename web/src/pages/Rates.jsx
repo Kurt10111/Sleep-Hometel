@@ -1,0 +1,215 @@
+import { useState } from 'react';
+import { CalendarHeart, Check, MoonStar, Plus, Power, X } from 'lucide-react';
+import { api } from '../api';
+import { useAuth } from '../auth';
+import { fmtDate, fmtShort, money, todayStr } from '../format';
+import { Badge, Empty, ErrorAlert, Field, Loading, Modal, useAsync, useToast } from '../components/ui';
+
+const STATUS = {
+  pending: ['amber', 'Waiting for owner'],
+  approved: ['green', 'Approved'],
+  rejected: ['red', 'Rejected'],
+  off: ['gray', 'Switched off'],
+};
+const nightsLabel = (n) => (Number(n) > 0 ? `${n} night${Number(n) > 1 ? 's' : ''}` : 'No minimum');
+
+/** Holiday rates and minimum nights: admin asks, the owner approves. */
+export default function Rates() {
+  const { can } = useAuth();
+  const toast = useToast();
+  const owner = can('rates.approve');
+  const [modal, setModal] = useState(null); // 'holiday' | 'min'
+  const { data, loading, error, reload } = useAsync(() => api('/rates'), []);
+
+  const act = async (rule, path, body, msg) => {
+    try {
+      await api(`/rates/${rule.id}/${path}`, { method: 'POST', body });
+      toast(msg, 'success');
+      reload();
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  const roomsText = (ids) => (!ids || !ids.length ? 'All rooms'
+    : ids.map((id) => data.rooms.find((r) => r.id === id)?.code || `#${id}`).join(', '));
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Holiday rates</h1>
+          <p>{owner
+            ? 'Add a peso amount per night for holidays, or set a minimum stay. Requests from admin wait here for your approval.'
+            : 'Ask for a holiday rate or a minimum stay. Nothing changes until the owner approves it.'}</p>
+        </div>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          <button className="btn btn-secondary" onClick={() => setModal('min')}><MoonStar size={16} /> Minimum nights</button>
+          <button className="btn btn-primary" onClick={() => setModal('holiday')}><Plus size={16} /> Holiday rate</button>
+        </div>
+      </div>
+
+      {data && (
+        <div className="alert" style={{ marginBottom: 20, background: 'var(--purple-50)', border: '1px solid var(--purple-200)' }}>
+          <b>Minimum stay right now:</b> {nightsLabel(data.min_nights)}
+          {data.min_nights > 0 ? ' · 12-hour stays are off for guests and agents.' : ' · 12-hour stays are allowed.'}
+          {data.pending > 0 && <> · <b>{data.pending}</b> request{data.pending > 1 ? 's' : ''} waiting for the owner.</>}
+        </div>
+      )}
+
+      <div className="card">
+        <ErrorAlert error={error} />
+        {loading && !data ? <Loading /> : !data?.rules.length ? (
+          <Empty title="No holiday rates yet">Add one for Christmas, New Year or any busy dates.</Empty>
+        ) : (
+          <div className="table-wrap">
+            <table className="table table-fit">
+              <thead>
+                <tr><th>Rule</th><th>Dates</th><th>Change</th><th>Status</th>{owner && <th className="right">Actions</th>}</tr>
+              </thead>
+              <tbody>
+                {data.rules.map((r) => {
+                  const [tone, label] = STATUS[r.status];
+                  const holiday = r.kind === 'holiday';
+                  const past = holiday && r.end_date < todayStr();
+                  return (
+                    <tr key={r.id}>
+                      <td data-label="Rule" className="cell-guest">
+                        <span className="cell-main">{holiday ? r.name : 'Minimum nights'}</span>
+                        <span className="cell-sub">{holiday ? roomsText(r.room_ids) : 'Every room'}</span>
+                      </td>
+                      <td data-label="Dates">
+                        {holiday ? <span className="nowrap">{fmtShort(r.start_date)} → {fmtDate(r.end_date)}</span> : <span className="muted">Every day</span>}
+                        {past && <span className="cell-sub">Ended</span>}
+                      </td>
+                      <td data-label="Change" className="num">
+                        {holiday ? <b>+{money(r.amount)} / night</b> : <b>{nightsLabel(r.min_nights)}</b>}
+                      </td>
+                      <td data-label="Status">
+                        <Badge tone={tone}>{label}</Badge>
+                        <span className="cell-sub">
+                          By {r.requested_by_name || 'someone'}{r.decided_by_name && r.status !== 'pending' && r.decided_by_name !== r.requested_by_name ? ` · ${r.status} by ${r.decided_by_name}` : ''}
+                        </span>
+                      </td>
+                      {owner && (
+                        <td data-label="Actions" className="right">
+                          <div className="actions actions-wrap">
+                            {r.status === 'pending' && (
+                              <>
+                                <button className="btn btn-primary btn-sm" onClick={() => act(r, 'decision', { decision: 'approve' }, 'Approved. It applies to new bookings now.')}><Check size={14} /> Approve</button>
+                                <button className="btn btn-ghost btn-sm" onClick={() => act(r, 'decision', { decision: 'reject' }, 'Request rejected')}><X size={14} /> Reject</button>
+                              </>
+                            )}
+                            {r.status === 'approved' && holiday && !past && (
+                              <button className="btn btn-ghost btn-sm" onClick={() => window.confirm(`Switch off "${r.name}"? New bookings go back to the normal rate.`) && act(r, 'off', {}, 'Holiday rate switched off')}>
+                                <Power size={14} /> Switch off
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+      <p className="small muted" style={{ marginTop: 12 }}>
+        Bookings already made keep their price. If two holiday rates cover the same night, the bigger amount is used.
+      </p>
+
+      {modal === 'holiday' && data && <HolidayModal rooms={data.rooms} owner={owner} onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); }} />}
+      {modal === 'min' && data && <MinNightsModal current={data.min_nights} owner={owner} onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); }} />}
+    </>
+  );
+}
+
+function HolidayModal({ rooms, owner, onClose, onSaved }) {
+  const toast = useToast();
+  const [f, setF] = useState({ name: '', start_date: todayStr(), end_date: todayStr(), amount: '' });
+  const [picked, setPicked] = useState(() => new Set(rooms.map((r) => r.id)));
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const all = picked.size === rooms.length;
+  const toggle = (id) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const amt = Number(f.amount) || 0;
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!picked.size) { setError(new Error('Pick at least one room.')); return; }
+    setBusy(true); setError(null);
+    try {
+      const out = await api('/rates/holiday', { method: 'POST', body: { ...f, amount: amt, room_ids: all ? null : [...picked] } });
+      toast(out.status === 'approved' ? 'Holiday rate saved and applied' : 'Sent to the owner for approval', 'success');
+      onSaved();
+    } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal title="Holiday rate" onClose={onClose}
+      footer={<><button className="btn btn-secondary" onClick={onClose}>Cancel</button>
+        <button className="btn btn-primary" form="holiday-form" disabled={busy}>{busy ? 'Saving…' : owner ? 'Save and apply' : 'Send for approval'}</button></>}>
+      <form id="holiday-form" className="stack" onSubmit={submit}>
+        <ErrorAlert error={error} />
+        <div className="form-grid">
+          <Field label="Name" className="span-2"><input className="input" placeholder="e.g. Christmas 2026" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required maxLength={120} /></Field>
+          <Field label="First night"><input type="date" className="input" min={todayStr()} value={f.start_date} onChange={(e) => setF({ ...f, start_date: e.target.value, end_date: f.end_date < e.target.value ? e.target.value : f.end_date })} required /></Field>
+          <Field label="Last night"><input type="date" className="input" min={f.start_date} value={f.end_date} onChange={(e) => setF({ ...f, end_date: e.target.value })} required /></Field>
+          <Field label="Add per night (₱)" className="span-2"><input type="number" min="1" step="1" className="input" placeholder="e.g. 300" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} required /></Field>
+        </div>
+        <div>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+            <b className="small">Rooms</b>
+            <button type="button" className="link-btn" onClick={() => setPicked(all ? new Set() : new Set(rooms.map((r) => r.id)))}>{all ? 'Untick all' : 'Tick all'}</button>
+          </div>
+          <div className="rate-rooms">
+            {rooms.map((r) => (
+              <label key={r.id} className={`rate-room ${picked.has(r.id) ? 'on' : ''}`}>
+                <input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r.id)} />
+                <span><b>{r.code}</b> {r.name}
+                  <small>{money(r.rate_per_night)}{amt > 0 && picked.has(r.id) ? ` → ${money(Number(r.rate_per_night) + amt)}` : ''} / night</small>
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+        <p className="small muted">A 12-hour stay that starts on these dates also pays {amt > 0 ? money(amt) : 'the amount'} once.{owner ? '' : ' The owner has to approve this before prices change.'}</p>
+      </form>
+    </Modal>
+  );
+}
+
+function MinNightsModal({ current, owner, onClose, onSaved }) {
+  const toast = useToast();
+  const [n, setN] = useState(String(current || 0));
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true); setError(null);
+    try {
+      const out = await api('/rates/min-nights', { method: 'POST', body: { min_nights: Number(n) } });
+      toast(out.status === 'approved' ? 'Minimum stay updated' : 'Sent to the owner for approval', 'success');
+      onSaved();
+    } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title="Minimum nights" onClose={onClose}
+      footer={<><button className="btn btn-secondary" onClick={onClose}>Cancel</button>
+        <button className="btn btn-primary" form="min-form" disabled={busy || Number(n) === Number(current)}>{busy ? 'Saving…' : owner ? 'Save and apply' : 'Send for approval'}</button></>}>
+      <form id="min-form" className="stack" onSubmit={submit}>
+        <ErrorAlert error={error} />
+        <p className="muted">Right now: <b>{nightsLabel(current)}</b>.</p>
+        <Field label="Guests must book at least">
+          <select className="input" value={n} onChange={(e) => setN(e.target.value)}>
+            <option value="0">No minimum (12-hour stays allowed)</option>
+            {[1, 2, 3, 4, 5, 6, 7].map((k) => <option key={k} value={k}>{nightsLabel(k)}</option>)}
+          </select>
+        </Field>
+        <p className="small muted">
+          <CalendarHeart size={13} style={{ verticalAlign: '-2px' }} /> With a minimum, 12-hour stays are turned off and shorter stays are refused on the guest website and for agents. The owner can still book a shorter stay by hand.
+          {owner ? '' : ' The owner has to approve this first.'}
+        </p>
+      </form>
+    </Modal>
+  );
+}

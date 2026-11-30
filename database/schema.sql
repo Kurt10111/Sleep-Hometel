@@ -140,6 +140,7 @@ CREATE TABLE bookings (
   extra_bedding      TINYINT UNSIGNED NOT NULL DEFAULT 0, -- extra guests given a full bed set
   pets               TINYINT UNSIGNED NOT NULL DEFAULT 0, -- small pets (fee once per stay)
   discount           DECIMAL(12,2) NOT NULL DEFAULT 0,    -- long-stay discount taken off the room charge
+  holiday_charge     DECIMAL(12,2) NOT NULL DEFAULT 0,    -- approved holiday rates added to the room charge
   rate_per_night     DECIMAL(12,2) NOT NULL,
   total_amount       DECIMAL(12,2) NOT NULL,
   amount_paid        DECIMAL(12,2) NOT NULL DEFAULT 0.00,
@@ -237,6 +238,28 @@ CREATE TABLE bank_deposits (
   INDEX idx_deposits_date (deposit_date)
 ) ENGINE=InnoDB;
 
+-- Holiday rates (+ pesos per night between two dates) and minimum-nights changes.
+-- Admin requests them (status 'pending'); they only count once the owner approves.
+CREATE TABLE rate_rules (
+  id           INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  kind         ENUM('holiday','min_nights') NOT NULL,
+  name         VARCHAR(120) NULL,
+  start_date   DATE NULL,
+  end_date     DATE NULL,                              -- inclusive: the last holiday night
+  amount       DECIMAL(12,2) NULL,                     -- holiday: added per night
+  room_ids     JSON NULL,                              -- NULL = every room
+  min_nights   TINYINT UNSIGNED NULL,                  -- min_nights: the new minimum (0 = none)
+  status       ENUM('pending','approved','rejected','off') NOT NULL DEFAULT 'pending',
+  requested_by INT UNSIGNED NULL,
+  decided_by   INT UNSIGNED NULL,
+  decided_at   DATETIME NULL,
+  created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_rate_rules_requested FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_rate_rules_decided FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL,
+  INDEX idx_rate_rules_active (kind, status, start_date, end_date)
+) ENGINE=InnoDB;
+
+
 -- ---------------------------------------------------------------------
 -- System settings & audit trail
 -- ---------------------------------------------------------------------
@@ -311,10 +334,10 @@ INSERT INTO roles (name, label, permissions) VALUES
  ('superadmin', 'Superadmin', JSON_ARRAY('*')),
  ('owner', 'Owner', JSON_ARRAY(
     'dashboard.view','reports.view','bookings.view_all','bookings.create','bookings.update','bookings.approve','bookings.cancel',
-    'rooms.view','rooms.manage','expenses.view','expenses.manage','inquiries.manage','users.view','payments.record','commissions.manage')),
+    'rooms.view','rooms.manage','expenses.view','expenses.manage','inquiries.manage','users.view','payments.record','commissions.manage',
+    'rates.request','rates.approve')),
  ('admin', 'Admin', JSON_ARRAY(
-    'dashboard.view','bookings.view_all','bookings.create','bookings.update','bookings.approve','bookings.cancel',
-    'rooms.view','expenses.view','expenses.manage','inquiries.manage','payments.record','reports.view')),
+    'dashboard.view','bookings.view_all','expenses.view','expenses.manage','reports.view','rates.request')),
  ('agent', 'Agent', JSON_ARRAY(
     'dashboard.view','bookings.view_own','bookings.create','bookings.update_own','bookings.cancel_own','rooms.view'));
 
@@ -343,5 +366,6 @@ INSERT INTO settings (setting_key, setting_value) VALUES
  ('security_deposit', '200'),
  ('pet_fee', '150'),
  ('long_stay_discount_percent', '10'),
+ ('min_nights', '0'),
  ('long_stay_min_nights', '3'),
  ('monthly_target_sales', '210000');

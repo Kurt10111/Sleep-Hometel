@@ -54,8 +54,8 @@ async function main() {
     room_id: room.id, guest_name: 'Smoke Test', guests_count: 1, check_in: ci, check_out: co, ...extra,
   });
 
-  const first = await mk(admin, base, d.addDays(base, 3), { status: 'confirmed', amount_paid: 500 });
-  check('admin creates confirmed booking (201)', first.status === 201, JSON.stringify(first.body));
+  const first = await mk(owner, base, d.addDays(base, 3), { status: 'confirmed', amount_paid: 500 });
+  check('owner creates confirmed booking (201)', first.status === 201, JSON.stringify(first.body));
   check('down payment -> partial', first.body?.payment_status === 'partial');
 
   const overlap = await mk(agent, d.addDays(base, 1), d.addDays(base, 2));
@@ -66,7 +66,7 @@ async function main() {
   check('same-day turnover (checkout 12:00, check-in 14:00) allowed', turnover.status === 201, JSON.stringify(turnover.body));
   check('agent booking is pending and credited to agent', turnover.body?.status === 'pending' && turnover.body?.agent_id === me.id);
 
-  const early = await mk(admin, `${d.addDays(base, 2)}T08:00`, `${d.addDays(base, 3)}T11:00`);
+  const early = await mk(owner, `${d.addDays(base, 2)}T08:00`, `${d.addDays(base, 3)}T11:00`);
   check('partial-day overlap rejected', early.status === 409);
 
   // race: 8 parallel requests for the same free slot -> exactly 1 wins
@@ -92,16 +92,16 @@ async function main() {
 
   // status flow + payments
   check('agent cannot confirm (403)', (await call(agent, 'POST', `/bookings/${turnover.body.id}/status`, { status: 'confirmed' })).status === 403);
-  check('admin confirms agent booking', (await call(admin, 'POST', `/bookings/${turnover.body.id}/status`, { status: 'confirmed' })).body?.status === 'confirmed');
-  check('invalid transition rejected (409)', (await call(admin, 'POST', `/bookings/${turnover.body.id}/status`, { status: 'checked_out' })).status === 409);
-  const paid = await call(admin, 'POST', `/bookings/${first.body.id}/payments`, { amount: first.body.total_amount - 500, method: 'gcash' });
+  check('owner confirms agent booking', (await call(owner, 'POST', `/bookings/${turnover.body.id}/status`, { status: 'confirmed' })).body?.status === 'confirmed');
+  check('invalid transition rejected (409)', (await call(owner, 'POST', `/bookings/${turnover.body.id}/status`, { status: 'checked_out' })).status === 409);
+  const paid = await call(owner, 'POST', `/bookings/${first.body.id}/payments`, { amount: first.body.total_amount - 500, method: 'gcash' });
   check('balance payment -> paid', paid.body?.payment_status === 'paid');
-  const cancelled = await call(admin, 'POST', `/bookings/${turnover.body.id}/status`, { status: 'cancelled' });
+  const cancelled = await call(owner, 'POST', `/bookings/${turnover.body.id}/status`, { status: 'cancelled' });
   check('cancel releases the room', cancelled.body?.status === 'cancelled'
-    && (await mk(admin, d.addDays(base, 3), d.addDays(base, 5))).status === 201);
+    && (await mk(owner, d.addDays(base, 3), d.addDays(base, 5))).status === 201);
 
   // date edit into a clash is rejected
-  const moved = await call(admin, 'PATCH', `/bookings/${first.body.id}`, { check_out: d.addDays(base, 4) });
+  const moved = await call(owner, 'PATCH', `/bookings/${first.body.id}`, { check_out: d.addDays(base, 4) });
   check('extending into another booking rejected (409)', moved.status === 409);
 
   // ---------- public site: search, booking hold, questions ----------
@@ -115,20 +115,20 @@ async function main() {
   const holdDate = d.addDays(base, 30);
   const hold = await call(null, 'POST', '/public/bookings', { ...guestReq, date: holdDate });
   check('public booking request holds the room as pending (201)', hold.status === 201, JSON.stringify(hold.body));
-  check('staff cannot book over a guest hold (409)', (await mk(admin, holdDate, d.addDays(holdDate, 1))).status === 409);
+  check('staff cannot book over a guest hold (409)', (await mk(owner, holdDate, d.addDays(holdDate, 1))).status === 409);
 
   const noDate = await call(null, 'POST', '/public/inquiries', { guest_name: 'Asker', guest_phone: '09170000000', notes: 'Do you allow pets?' });
   check('public question without dates accepted (201)', noDate.status === 201, JSON.stringify(noDate.body));
-  check('question without dates cannot be converted (422)', (await call(admin, 'POST', `/inquiries/${noDate.body.id}/convert`, { room_id: room.id })).status === 422);
+  check('question without dates cannot be converted (422)', (await call(owner, 'POST', `/inquiries/${noDate.body.id}/convert`, { room_id: room.id })).status === 422);
 
   const inqDate = d.addDays(base, 20);
   const inq = await call(null, 'POST', '/public/inquiries', { room_id: room.id, guest_name: 'Guest Inquiry', guest_phone: '09170000000', guests_count: 1, date: inqDate, notes: 'Is this room free?' });
   check('public question with a date accepted (201)', inq.status === 201, JSON.stringify(inq.body));
-  const blocker = await mk(admin, inqDate, d.addDays(inqDate, 1), { status: 'confirmed' });
-  const conv1 = await call(admin, 'POST', `/inquiries/${inq.body.id}/convert`, {});
+  const blocker = await mk(owner, inqDate, d.addDays(inqDate, 1), { status: 'confirmed' });
+  const conv1 = await call(owner, 'POST', `/inquiries/${inq.body.id}/convert`, {});
   check('converting inquiry into a now-taken room rejected (409)', blocker.status === 201 && conv1.status === 409);
-  await call(admin, 'POST', `/bookings/${blocker.body.id}/status`, { status: 'cancelled' });
-  const conv2 = await call(admin, 'POST', `/inquiries/${inq.body.id}/convert`, {});
+  await call(owner, 'POST', `/bookings/${blocker.body.id}/status`, { status: 'cancelled' });
+  const conv2 = await call(owner, 'POST', `/inquiries/${inq.body.id}/convert`, {});
   check('inquiry converts once the room is free', conv2.status === 201 && conv2.body?.source === 'inquiry');
   check('agent cannot see inquiries (403)', (await call(agent, 'GET', '/inquiries')).status === 403);
 
@@ -168,11 +168,12 @@ async function main() {
   // ---------- agent commission (owner sets, admin sees, credited agent sees, others don't) ----------
   {
     const ci = d.addDays(base, 8);
-    const c = await mk(admin, ci, d.addDays(ci, 1), { status: 'confirmed', agent_name: me.full_name, agent_fee: 999 });
-    check('admin booking with agent name (201)', c.status === 201, JSON.stringify(c.body));
+    const c = await mk(owner, ci, d.addDays(ci, 1), { status: 'confirmed', agent_name: me.full_name });
+    check('owner booking with agent name (201)', c.status === 201, JSON.stringify(c.body));
     const id = c.body?.id;
     check('typed agent name links the agent login', c.body?.agent_id === me.id);
-    check('admin cannot set commission', (await call(owner, 'GET', `/bookings/${id}`)).body?.agent_fee == null);
+    await call(agent, 'PATCH', `/bookings/${id}`, { agent_fee: 999 });
+    check('agent cannot set commission', (await call(owner, 'GET', `/bookings/${id}`)).body?.agent_fee == null);
     check('owner sets commission', (await call(owner, 'PATCH', `/bookings/${id}`, { agent_fee: 250 })).status === 200);
     check('admin sees commission', Number((await call(admin, 'GET', `/bookings/${id}`)).body?.agent_fee) === 250);
     check('credited agent sees commission', Number((await call(agent, 'GET', `/bookings/${id}`)).body?.agent_fee) === 250);
@@ -185,16 +186,16 @@ async function main() {
     const [[done]] = await pool.query("SELECT id FROM bookings WHERE status = 'checked_out' AND agent_name IS NOT NULL AND commission_released_at IS NULL LIMIT 1");
     const late = await call(owner, 'PATCH', `/bookings/${done.id}`, { agent_fee: 175 });
     check('owner sets commission on a checked-out booking', late.status === 200 && Number(late.body?.agent_fee) === 175, JSON.stringify(late.body));
-    const plain = await mk(admin, d.addDays(ci, 1), d.addDays(ci, 2), { status: 'confirmed', agent_name: 'MITCH' });
+    const plain = await mk(owner, d.addDays(ci, 1), d.addDays(ci, 2), { status: 'confirmed', agent_name: 'MITCH' });
     check('unknown agent name kept as label', plain.body?.agent_id == null && plain.body?.agent_name === 'MITCH');
     // Review fixes: agent identity changes and ledger totals
     const moved = await call(admin, 'PATCH', `/bookings/${id}`, { agent_name: 'GAB' });
     check('admin cannot move a commissioned booking to another agent (403)', moved.status === 403, JSON.stringify(moved.body));
-    const nofee = await mk(admin, d.addDays(ci, 2), d.addDays(ci, 3), { status: 'confirmed', agent_name: me.full_name });
-    const cleared = await call(admin, 'PATCH', `/bookings/${nofee.body?.id}`, { agent_name: '' });
+    const nofee = await mk(owner, d.addDays(ci, 2), d.addDays(ci, 3), { status: 'confirmed', agent_name: me.full_name });
+    const cleared = await call(owner, 'PATCH', `/bookings/${nofee.body?.id}`, { agent_name: '' });
     check('clearing the agent removes the agent login credit', cleared.status === 200 && cleared.body?.agent_id == null, JSON.stringify(cleared.body));
-    const cx = await mk(admin, d.addDays(ci, 3), d.addDays(ci, 4), { status: 'confirmed' });
-    await call(admin, 'POST', `/bookings/${cx.body?.id}/status`, { status: 'cancelled' });
+    const cx = await mk(owner, d.addDays(ci, 3), d.addDays(ci, 4), { status: 'confirmed' });
+    await call(owner, 'POST', `/bookings/${cx.body?.id}/status`, { status: 'cancelled' });
     const ledger = await call(owner, 'GET', `/bookings?month=${ci.slice(0, 7)}&limit=1`);
     const report = await call(owner, 'GET', `/reports/summary?month=${ci.slice(0, 7)}`);
     check('ledger totals match the sales report (cancelled excluded)',
@@ -206,7 +207,7 @@ async function main() {
     const sum = all.body.data.filter((b) => ['confirmed', 'checked_in', 'checked_out'].includes(b.status))
       .reduce((s, b) => s + Number(b.total_amount), 0);
     check('ledger totals cover every page', Math.abs(Number(pages.body.totals.total_amount) - sum) < 0.01);
-    const early = await mk(admin, d.addDays(ci, 4), d.addDays(ci, 5), { status: 'confirmed' });
+    const early = await mk(owner, d.addDays(ci, 4), d.addDays(ci, 5), { status: 'confirmed' });
     const top = await call(admin, 'GET', `/bookings?month=${d.addDays(ci, 4).slice(0, 7)}&limit=5`);
     check('newest booking is listed first', top.body.data[0]?.id === early.body?.id,
       `top=${top.body.data[0]?.id} newest=${early.body?.id}`);
@@ -223,10 +224,10 @@ async function main() {
     await pool.query('DELETE FROM bookings WHERE room_id = ? AND check_in >= ? AND check_in < ?', [room.id, s, d.addDays(s, 8)]);
     const tag = `Z${Date.now() % 100000}`;
     const A = `ALEX${tag}`; const B = `BETH${tag}`;
-    const a1 = (await mk(admin, s, d.addDays(s, 1), { status: 'confirmed', agent_name: A })).body;
-    const a2 = (await mk(admin, d.addDays(s, 1), d.addDays(s, 2), { status: 'confirmed', agent_name: A })).body;
-    const a3 = (await mk(admin, d.addDays(s, 2), d.addDays(s, 3), { status: 'confirmed', agent_name: A })).body;
-    const b1 = (await mk(admin, d.addDays(s, 3), d.addDays(s, 4), { status: 'confirmed', agent_name: B })).body;
+    const a1 = (await mk(owner, s, d.addDays(s, 1), { status: 'confirmed', agent_name: A })).body;
+    const a2 = (await mk(owner, d.addDays(s, 1), d.addDays(s, 2), { status: 'confirmed', agent_name: A })).body;
+    const a3 = (await mk(owner, d.addDays(s, 2), d.addDays(s, 3), { status: 'confirmed', agent_name: A })).body;
+    const b1 = (await mk(owner, d.addDays(s, 3), d.addDays(s, 4), { status: 'confirmed', agent_name: B })).body;
     for (const [bk, fee] of [[a1, 100], [a2, 150], [b1, 70]]) await call(owner, 'PATCH', `/bookings/${bk?.id}`, { agent_fee: fee });
     const month = s.slice(0, 7);
     const list = await call(owner, 'GET', `/commissions?month=${month}&agent=${A}`);
@@ -286,6 +287,56 @@ async function main() {
       && (await call(owner, 'GET', `/reports/summary?month=${month}`)).body.target_sales === 210000);
     const empty = (await call(owner, 'GET', '/reports/summary?month=1999-01')).body;
     check('empty month is all zeros', empty.total_sales === 0 && empty.cash_on_hand === 0 && empty.target_pct === 0);
+  }
+
+  // ---------- admin is finance-only; holiday rates and minimum nights need the owner ----------
+  {
+    check('admin cannot create bookings (403)', (await mk(admin, d.addDays(base, 60), d.addDays(base, 61))).status === 403);
+    check('admin cannot open inquiries (403)', (await call(admin, 'GET', '/inquiries')).status === 403);
+    check('admin cannot open availability (403)', (await call(admin, 'GET', '/rooms/availability')).status === 403);
+    check('admin cannot record payments (403)', (await call(admin, 'POST', `/bookings/${first.body.id}/payments`, { amount: 1, method: 'cash' })).status === 403);
+    check('admin still sees the bookings ledger', (await call(admin, 'GET', '/bookings?limit=1')).status === 200);
+    check('agent cannot open rates (403)', (await call(agent, 'GET', '/rates')).status === 403);
+
+    const hd = d.addDays(d.today(), 120 + Math.floor(Math.random() * 100)); // inside the 365-day booking window; holiday nights hd, hd+1
+    await pool.query('DELETE FROM bookings WHERE room_id = ? AND check_in >= ? AND check_in < ?', [room.id, d.addDays(hd, -1), d.addDays(hd, 4)]);
+    const priceOf = async () => (await call(owner, 'GET', `/bookings/check-availability?room_id=${room.id}&check_in=${hd}&check_out=${d.addDays(hd, 3)}`)).body.quote;
+    const before = await priceOf();
+    const req1 = await call(admin, 'POST', '/rates/holiday', { name: 'Smoke Holiday', start_date: hd, end_date: d.addDays(hd, 1), amount: 300, room_ids: [room.id] });
+    check('admin requests a holiday rate (pending)', req1.status === 201 && req1.body.status === 'pending', JSON.stringify(req1.body));
+    check('pending holiday rate does not change prices', (await priceOf()).total === before.total);
+    check('admin cannot approve (403)', (await call(admin, 'POST', `/rates/${req1.body.id}/decision`, { decision: 'approve' })).status === 403);
+    check('owner sees the pending count', (await call(owner, 'GET', '/rates/pending-count')).body.pending >= 1);
+    check('owner approves', (await call(owner, 'POST', `/rates/${req1.body.id}/decision`, { decision: 'approve' })).body?.status === 'approved');
+    const after = await priceOf();
+    check('approved holiday rate adds 300 per holiday night', after.holiday_charge === 600 && after.total > before.total, JSON.stringify(after));
+    const hb = await mk(owner, hd, d.addDays(hd, 1), { status: 'confirmed' });
+    check('booking stores the holiday charge', Number(hb.body?.holiday_charge) === 300, JSON.stringify(hb.body));
+    const pubQ = await call(null, 'GET', `/public/search?stay_type=22h&date=${d.addDays(hd, 1)}&nights=1&guests=1`);
+    check('guest site shows the holiday price', pubQ.body.rooms?.find((r) => r.id === room.id)?.quote?.holiday_charge === 300);
+    check('decided request cannot be decided again (409)', (await call(owner, 'POST', `/rates/${req1.body.id}/decision`, { decision: 'reject' })).status === 409);
+    check('owner switches it off', (await call(owner, 'POST', `/rates/${req1.body.id}/off`)).body?.status === 'off');
+    check('switched-off rate no longer counts', (await priceOf()).holiday_charge === 0);
+    const req2 = await call(admin, 'POST', '/rates/holiday', { name: 'Smoke Reject', start_date: hd, end_date: hd, amount: 100 });
+    check('owner rejects a request', (await call(owner, 'POST', `/rates/${req2.body.id}/decision`, { decision: 'reject' })).body?.status === 'rejected');
+    check('past dates are refused (422)', (await call(admin, 'POST', '/rates/holiday', { name: 'Old', start_date: '2001-01-01', end_date: '2001-01-02', amount: 100 })).status === 422);
+    await call(owner, 'POST', `/bookings/${hb.body?.id}/status`, { status: 'cancelled' });
+
+    const mn = await call(admin, 'POST', '/rates/min-nights', { min_nights: 2 });
+    check('admin requests minimum 2 nights (pending)', mn.status === 201 && mn.body.status === 'pending');
+    const tryShort = () => call(null, 'GET', `/public/search?stay_type=22h&date=${hd}&nights=1&guests=1`);
+    check('pending minimum is not enforced', (await tryShort()).status === 200);
+    await call(owner, 'POST', `/rates/${mn.body.id}/decision`, { decision: 'approve' });
+    check('approved minimum blocks a 1-night guest search (422)', (await tryShort()).status === 422);
+    check('approved minimum blocks 12-hour stays (422)', (await call(null, 'GET', `/public/search?stay_type=12h&date=${hd}&time=10:00&guests=1`)).status === 422);
+    check('2 nights is allowed', (await call(null, 'GET', `/public/search?stay_type=22h&date=${hd}&nights=2&guests=1`)).status === 200);
+    check('agent cannot book 1 night (422)', (await mk(agent, hd, d.addDays(hd, 1))).status === 422);
+    const ownerShort = await mk(owner, d.addDays(hd, 2), d.addDays(hd, 3), { status: 'confirmed' });
+    check('owner can still book 1 night', ownerShort.status === 201, JSON.stringify(ownerShort.body));
+    await call(owner, 'POST', `/bookings/${ownerShort.body?.id}/status`, { status: 'cancelled' });
+    const reset = await call(owner, 'POST', '/rates/min-nights', { min_nights: 0 });
+    check('owner change applies at once', reset.body?.status === 'approved' && (await tryShort()).status === 200);
+    await pool.query("DELETE FROM rate_rules WHERE name IN ('Smoke Holiday', 'Smoke Reject') OR (kind = 'min_nights' AND id IN (?, ?))", [mn.body.id, reset.body.id]);
   }
 
   // ---------- user management ----------

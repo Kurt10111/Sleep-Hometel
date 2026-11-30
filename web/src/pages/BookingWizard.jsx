@@ -18,12 +18,13 @@ function priceFor(room, bedding, fees, pets = 0) {
   const bed = Math.min(bedding, q.extra_guests);
   const extras = (bed * fees.extra_bedding_fee + (q.extra_guests - bed) * fees.extra_pax_fee);
   const pet_charge = pets * (fees.pet_fee ?? 150);
-  return { ...q, extra_bedding: bed, extras, pets, pet_charge, total: q.base + q.extension + extras + pet_charge - (q.discount || 0) };
+  return { ...q, extra_bedding: bed, extras, pets, pet_charge, total: q.base + (q.holiday_charge || 0) + q.extension + extras + pet_charge - (q.discount || 0) };
 }
 
 /** Line items for a price (label, amount), used by the review, the confirm sheet and the receipt. */
 function priceRows(p, fees) {
   const rows = [[p.stay_type === '12h' ? '12-hour stay' : `${money(p.rate)} × ${p.nights} night${p.nights > 1 ? 's' : ''}`, p.base]];
+  if (p.holiday_charge > 0) rows.push(['Holiday rate', p.holiday_charge]);
   if (p.extension > 0) rows.push([`${p.extension_hours}-hour extension`, p.extension]);
   if (p.discount > 0) rows.push([`Long-stay discount (${p.discount_percent}% off room)`, -p.discount]);
   const plain = p.extra_guests - p.extra_bedding;
@@ -117,7 +118,7 @@ export default function BookingWizard() {
     resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const fees = search?.fees || DEFAULT_FEES;
+  const fees = { ...(search?.fees || DEFAULT_FEES), min_nights: Number(s.min_nights) || 0 };
   const rooms = search?.rooms || [];
   const order = (r) => (!r.available || r.fit === 'too_small' ? 2 : r.fit === 'standard' ? 0 : 1);
   const sorted = [...rooms].sort((a, b) => order(a) - order(b) || (a.quote?.total || 0) - (b.quote?.total || 0));
@@ -244,6 +245,7 @@ function SearchPanel({ stay, setStay, hours, ready, searching, onCheck, guests, 
   const pct = Number(fees.long_stay_discount_percent) || 0;
   const minN = Math.max(Number(fees.long_stay_min_nights) || 3, 1);
   const customError = custom ? customStayError(stay) : null;
+  const minStay = Number(fees.min_nights) || 0; // hotel-wide minimum set by the owner (0 = none)
   // Right after a check-in tap, the next tap on a later day sets the check-out
   const [picking, setPicking] = useState(false);
 
@@ -252,7 +254,7 @@ function SearchPanel({ stay, setStay, hours, ready, searching, onCheck, guests, 
     if (stay.time && ok.includes(Number(stay.time.slice(0, 2)))) return stay.time;
     return ok.includes(14) ? '14:00' : ok.length ? `${String(ok[0]).padStart(2, '0')}:00` : '';
   };
-  const defaultNights = (t) => (t === 'custom' ? minN : 1);
+  const defaultNights = (t) => (t === 'custom' ? Math.max(minN, minStay) : Math.max(1, minStay));
   // Check-out fills in at once so guests always see when they leave
   const pickDates = ({ start, end, picking: p }) => {
     setPicking(!!p);
@@ -268,19 +270,26 @@ function SearchPanel({ stay, setStay, hours, ready, searching, onCheck, guests, 
       time: keepTime(stay.date, t),
     });
   };
+  // When the owner sets a minimum stay, 12-hour stays are off and check-out moves to the minimum
+  useEffect(() => {
+    if (!minStay || !stay.date) return;
+    if (type === '12h') pickType('22h');
+    else if (!stay.out || stay.out < addDays(stay.date, minStay)) set({ out: addDays(stay.date, minStay) });
+  }, [minStay, type, stay.date]); // eslint-disable-line react-hooks/exhaustive-deps
   const timeValue = hours.includes(Number(stay.time.slice(0, 2))) ? stay.time : '';
 
   let hint;
   if (type === '12h') hint = 'Check-out is 12 hours after your check-in time.';
   else if (picking) hint = custom ? 'Now tap your check-out date.' : 'Staying longer? Tap your check-out date (up to 30 nights).';
   else hint = custom ? 'Pick your own check-in and check-out date and time.' : 'Tap a date to change your check-in.';
+  if (minStay > 0) hint += ` Minimum stay: ${minStay} night${minStay > 1 ? 's' : ''}.`;
 
   const discountOn = pct > 0 && ranged && nights >= minN && !customError;
   const showDiscount = pct > 0 && (custom || (type === '22h' && nights >= minN - 1));
 
   const TABS = [
     { id: '22h', icon: Moon, label: 'Overnight', sub: '22 hours' },
-    { id: '12h', icon: Sun, label: 'Short stay', sub: '12 hours' },
+    ...(minStay > 0 ? [] : [{ id: '12h', icon: Sun, label: 'Short stay', sub: '12 hours' }]),
     { id: 'custom', icon: CalendarRange, label: 'Longer stay', sub: pct > 0 ? `${minN}+ nights, ${pct}% off` : 'Your own times' },
   ];
 

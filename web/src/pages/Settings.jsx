@@ -9,7 +9,8 @@ const PERMISSIONS = {
   General: ['dashboard.view'],
   Bookings: ['bookings.view_all', 'bookings.view_own', 'bookings.create', 'bookings.update', 'bookings.update_own', 'bookings.approve', 'bookings.cancel', 'bookings.cancel_own', 'payments.record'],
   Rooms: ['rooms.view', 'rooms.manage'],
-  Finance: ['reports.view', 'expenses.view', 'expenses.manage'],
+  Finance: ['reports.view', 'expenses.view', 'expenses.manage', 'commissions.manage'],
+  Rates: ['rates.request', 'rates.approve'],
   Inquiries: ['inquiries.manage'],
   System: ['users.view', 'users.manage', 'settings.manage', 'audit.view'],
 };
