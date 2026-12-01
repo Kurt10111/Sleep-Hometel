@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { CalendarHeart, Check, MoonStar, Plus, Power, X } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { fmtDate, fmtShort, money, todayStr } from '../format';
+import { fmtDate, fmtRange, fmtShort, money, stayLabel, todayStr } from '../format';
+import BookingDetail from '../components/BookingDetail';
 import { Badge, Empty, ErrorAlert, Field, Loading, Modal, useAsync, useToast } from '../components/ui';
 
 const STATUS = {
@@ -13,8 +14,101 @@ const STATUS = {
 };
 const nightsLabel = (n) => (Number(n) > 0 ? `${n} night${Number(n) > 1 ? 's' : ''}` : 'No minimum');
 
+const hoursLabel = (h) => (h % 24 === 0 ? `${h / 24} night${h > 24 ? 's' : ''}` : `${h} hour${h > 1 ? 's' : ''}`);
+
+/** Everything waiting for the owner: holiday rates and minimum nights (from admin), discounts and extensions (from agents). */
+export default function Approvals() {
+  const { can } = useAuth();
+  const owner = can('rates.approve');
+  const [tab, setTab] = useState('rates');
+  const { data: counts, reload: reloadCounts } = useAsync(() => api('/rates/pending-count'), []);
+  const tabs = [['rates', 'Holiday rates', counts?.rates], ...(owner ? [['discounts', 'Discounts', counts?.discounts], ['extensions', 'Extensions', counts?.extensions]] : [])];
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Approvals</h1>
+          <p>{owner ? 'Holiday rates and minimum nights from admin, and discounts and extensions from agents, wait here for you.'
+            : 'Ask for a holiday rate or a minimum stay. Nothing changes until the owner approves it.'}</p>
+        </div>
+      </div>
+      {tabs.length > 1 && (
+        <div className="segmented" role="tablist" style={{ marginBottom: 16 }}>
+          {tabs.map(([id, label, n]) => (
+            <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>
+              {label}{n > 0 && <span className="nav-count" style={{ marginLeft: 6 }}>{n}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      {tab === 'rates' ? <Rates onChanged={reloadCounts} /> : <BookingRequests kind={tab} onChanged={reloadCounts} />}
+    </>
+  );
+}
+
+/** Discounts or extensions waiting for the owner, with Approve / Reject. */
+function BookingRequests({ kind, onChanged }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(null);
+  const { data, loading, error, reload } = useAsync(() => api('/bookings/approvals'), []);
+  const rows = data?.[kind] || [];
+  const changed = () => { reload(); onChanged(); };
+  const decide = async (row, decision) => {
+    try {
+      if (kind === 'discounts') await api(`/bookings/${row.id}/discount-decision`, { method: 'POST', body: { decision } });
+      else await api(`/bookings/extensions/${row.id}/decision`, { method: 'POST', body: { decision } });
+      toast(decision === 'approve' ? 'Approved' : 'Rejected', 'success');
+      changed();
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  return (
+    <div className="card">
+      <ErrorAlert error={error} />
+      {loading && !data ? <Loading /> : !rows.length ? (
+        <Empty title={kind === 'discounts' ? 'No discounts waiting' : 'No extensions waiting'}>
+          {kind === 'discounts' ? 'When an agent gives a discount, it shows here for your approval.' : 'When an agent extends a stay, it shows here for your approval.'}
+        </Empty>
+      ) : (
+        <div className="table-wrap">
+          <table className="table table-fit">
+            <thead><tr><th>Guest</th><th>Stay</th><th>{kind === 'discounts' ? 'Discount' : 'Extension'}</th><th className="right">Actions</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td data-label="Guest" className="cell-guest">
+                    <button className="link-btn cell-main" onClick={() => setOpen(kind === 'discounts' ? r.id : r.booking_id)}>{r.guest_name}</button>
+                    <span className="cell-sub">{r.room_code} · {r.reference} · by {r.requested_by_name || '—'}</span>
+                  </td>
+                  <td data-label="Stay">
+                    <span className="nowrap">{fmtShort(r.check_in)} {fmtRange(r.check_in, r.eta_hours)}</span>
+                    <span className="cell-sub">{kind === 'discounts' ? `${stayLabel(r)} · total ${money(r.total_amount)}` : `out ${fmtDate(r.old_check_out)} ${fmtRange(r.old_check_out)}`}</span>
+                  </td>
+                  <td data-label={kind === 'discounts' ? 'Discount' : 'Extension'} className="num">
+                    {kind === 'discounts' ? (
+                      <><b>−{money(r.discount_amount)}</b><span className="cell-sub">{r.discount_reason || 'No reason given'}</span></>
+                    ) : (
+                      <><b>+{hoursLabel(r.hours)} · +{money(r.amount)}</b><span className="cell-sub">new out {fmtDate(r.new_check_out)} {fmtRange(r.new_check_out)}</span></>
+                    )}
+                  </td>
+                  <td data-label="Actions" className="right">
+                    <div className="actions actions-wrap">
+                      <button className="btn btn-primary btn-sm" onClick={() => decide(r, 'approve')}><Check size={14} /> Approve</button>
+                      <button className="btn btn-ghost btn-sm" onClick={() => decide(r, 'reject')}><X size={14} /> Reject</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {open && <BookingDetail id={open} onClose={() => setOpen(null)} onChanged={changed} />}
+    </div>
+  );
+}
+
 /** Holiday rates and minimum nights: admin asks, the owner approves. */
-export default function Rates() {
+function Rates({ onChanged }) {
   const { can } = useAuth();
   const toast = useToast();
   const owner = can('rates.approve');
@@ -25,7 +119,7 @@ export default function Rates() {
     try {
       await api(`/rates/${rule.id}/${path}`, { method: 'POST', body });
       toast(msg, 'success');
-      reload();
+      reload(); onChanged();
     } catch (e) { toast(e.message, 'error'); }
   };
   const roomsText = (ids) => (!ids || !ids.length ? 'All rooms'
@@ -33,13 +127,7 @@ export default function Rates() {
 
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h1>Holiday rates</h1>
-          <p>{owner
-            ? 'Add a peso amount per night for holidays, or set a minimum stay. Requests from admin wait here for your approval.'
-            : 'Ask for a holiday rate or a minimum stay. Nothing changes until the owner approves it.'}</p>
-        </div>
+      <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end', marginBottom: 12 }}>
         <div className="row" style={{ flexWrap: 'wrap' }}>
           <button className="btn btn-secondary" onClick={() => setModal('min')}><MoonStar size={16} /> Minimum nights</button>
           <button className="btn btn-primary" onClick={() => setModal('holiday')}><Plus size={16} /> Holiday rate</button>
@@ -117,8 +205,8 @@ export default function Rates() {
         Bookings already made keep their price. If two holiday rates cover the same night, the bigger amount is used.
       </p>
 
-      {modal === 'holiday' && data && <HolidayModal rooms={data.rooms} owner={owner} onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); }} />}
-      {modal === 'min' && data && <MinNightsModal current={data.min_nights} owner={owner} onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); }} />}
+      {modal === 'holiday' && data && <HolidayModal rooms={data.rooms} owner={owner} onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); onChanged(); }} />}
+      {modal === 'min' && data && <MinNightsModal current={data.min_nights} owner={owner} onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); onChanged(); }} />}
     </>
   );
 }

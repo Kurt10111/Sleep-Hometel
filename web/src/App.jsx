@@ -33,7 +33,7 @@ export const NAV = [
   { path: 'reports', label: 'Sales Report', icon: TrendingUp, element: <Reports />, perms: ['reports.view'] },
   { path: 'expenses', label: 'Expenses', icon: Receipt, element: <Expenses />, perms: ['expenses.view'] },
   { path: 'commissions', label: 'Commissions', icon: HandCoins, element: <Commissions />, perms: ['commissions.manage', 'reports.view'] },
-  { path: 'rates', label: 'Holiday rates', icon: CalendarHeart, element: <Rates />, perms: ['rates.request', 'rates.approve'], badge: 'rates' },
+  { path: 'rates', label: 'Approvals', icon: CalendarHeart, element: <Rates />, perms: ['rates.request', 'rates.approve'], badge: 'rates' },
   { section: 'System' },
   { path: 'rooms', label: 'Rooms & Rates', icon: BedDouble, element: <Rooms />, perms: ['rooms.manage'] },
   { path: 'users', label: 'Users & Roles', icon: UsersIcon, element: <Users />, perms: ['users.manage', 'users.view'] },

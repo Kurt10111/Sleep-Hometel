@@ -117,9 +117,12 @@ export default function Bookings() {
                         </td>
                         <td data-label="Stay">
                           <span className="nowrap">{fmtShort(b.check_in)} → {fmtShort(b.check_out)}</span>
-                          <span className="cell-sub">{stayShort(b)}</span>
+                          <span className="cell-sub">{stayShort(b)}{Number(b.eta_hours) > 0 ? ` · ETA +${b.eta_hours}h` : ''}</span>
                         </td>
-                        <td data-label="Total" className="right num"><b>{money(b.total_amount)}</b></td>
+                        <td data-label="Total" className="right num"><b>{money(b.total_amount)}</b>
+                          {b.discount_status === 'pending' && <span className="cell-sub"><Badge tone="amber">Discount −{money(b.discount_amount)} waiting</Badge></span>}
+                          {b.discount_status === 'approved' && <span className="cell-sub">less {money(b.discount_amount)}</span>}
+                        </td>
                         <td data-label="Paid" className="right">
                           <span className="num">DP {money(b.downpayment)}</span>
                           <span className="cell-sub num">Walk-in {money(b.walkin)}{b.payment_mode ? ` · ${METHODS[b.payment_mode]}` : ''}</span>

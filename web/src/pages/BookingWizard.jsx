@@ -5,7 +5,7 @@ import {
   Download, Info, LogIn, LogOut, Minus, Moon, PawPrint, Plus, ShieldCheck, Sun, Tv, UserRound, Users, Wifi, X, ZoomIn,
 } from 'lucide-react';
 import { api, assetUrl } from '../api';
-import { addDays, daysBetween, fmtClock, fmtDay, hourLabel, money, nowStr, todayStr } from '../format';
+import { addDays, daysBetween, fmtClock, fmtDay, hourLabel, money, nowStr, TERMS, todayStr } from '../format';
 import StayCalendar from '../components/StayCalendar';
 import PublicShell from '../components/PublicShell';
 import { ContactList, roomLabel, useGuestSettings } from '../components/GuestInfo';
@@ -514,18 +514,16 @@ function BookPanel({ room, fees, bedding, setBedding, pets, setPets, details, se
 
         <div className="stack" style={{ gap: 12 }}>
           <div className="wiz-q"><Users size={18} /> Your contact details</div>
-          <Field label="Full name">
+          <Field label="Name/s">
             <input className="input input-lg" value={details.guest_name} onChange={set('guest_name')} required minLength={2} autoComplete="name" />
           </Field>
           <Field label="Mobile number">
             <input className="input input-lg" value={details.guest_phone} onChange={set('guest_phone')} required minLength={7} inputMode="tel" autoComplete="tel" placeholder="09XX XXX XXXX" />
           </Field>
-          <Field label="Email (optional)">
-            <input type="email" className="input input-lg" value={details.guest_email} onChange={set('guest_email')} autoComplete="email" />
-          </Field>
           <Field label="Anything we should know? (optional)">
             <textarea className="input" rows={2} value={details.notes} onChange={set('notes')} placeholder="Type of pet, special requests…" />
           </Field>
+          <div className="terms"><b>Terms &amp; Conditions</b><ul>{TERMS.map((t) => <li key={t}>{t}</li>)}</ul></div>
           <input type="text" name="website" value={details.website} onChange={set('website')} tabIndex={-1} autoComplete="off" style={{ display: 'none' }} aria-hidden="true" />
           <ErrorAlert error={error} />
           <button className="btn btn-primary btn-lg btn-block">Review and confirm</button>
@@ -658,7 +656,6 @@ function ConfirmSheet({ room, search, stay, fees, details, p, busy, onEdit, onCo
           <Rows rows={[
             ['Name', details.guest_name],
             ['Mobile', details.guest_phone],
-            details.guest_email && ['Email', details.guest_email],
             details.notes && ['Notes', details.notes],
           ]} />
 
@@ -729,7 +726,6 @@ function Receipt({ done, room, search, stay, fees, details, p, bookedAt, s }) {
           <Rows rows={[
             ['Name', details.guest_name],
             ['Mobile', details.guest_phone],
-            details.guest_email && ['Email', details.guest_email],
           ]} />
 
           <div className="rcpt-cut" aria-hidden="true" />
@@ -740,6 +736,8 @@ function Receipt({ done, room, search, stay, fees, details, p, bookedAt, s }) {
           ]} />
 
           <p className="sheet-note"><ShieldCheck size={16} /> Bring {money(fees.security_deposit)} for the security deposit. It's refunded at check-out.</p>
+          <div className="rcpt-label">Terms &amp; Conditions</div>
+          <ul className="rcpt-terms">{TERMS.map((t) => <li key={t}>{t}</li>)}</ul>
         </div>
       </article>
 

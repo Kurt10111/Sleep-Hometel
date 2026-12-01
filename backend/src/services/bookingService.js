@@ -15,7 +15,7 @@
  */
 const { withTransaction, pool } = require('../config/db');
 const { ApiError } = require('../utils/http');
-const { capacityOf, getFees, quote } = require('./pricing');
+const { capacityOf, getFees, quote, extendCheckOut, withDiscount } = require('./pricing');
 const { surchargesFor, minNightsError, canBypassMinNights } = require('./rateRules');
 
 /** Refuse stays below the hotel-wide minimum, except for the owner. */
@@ -115,6 +115,8 @@ async function createBooking(data, actor, opts = {}) {
       throw ApiError.unprocessable(`Room ${room.code} can accommodate at most ${capacityOf(room)} guests.`);
     }
 
+    const monthly = data.stay_type === 'monthly';
+    if (monthly && !room.rate_monthly) throw ApiError.unprocessable(`Room ${room.code} has no monthly rate yet. The owner can set one in Rooms & Rates.`);
     const status = data.status || 'pending';
     if (ACTIVE_STATUSES.includes(status)) {
       const conflicts = await findConflicts(conn, room.id, data.check_in, data.check_out);
@@ -124,13 +126,16 @@ async function createBooking(data, actor, opts = {}) {
     const fees = await getFees(conn);
     const q = quote(
       data.rate_per_night ? { ...room, rate_per_night: data.rate_per_night } : room,
-      { check_in: data.check_in, check_out: data.check_out, guests_count: data.guests_count, extra_bedding: data.extra_bedding || 0, pets: data.pets || 0 },
+      { check_in: data.check_in, check_out: data.check_out, guests_count: data.guests_count, extra_bedding: data.extra_bedding || 0, pets: data.pets || 0, eta_hours: data.eta_hours || 0, monthly },
       fees,
       await surchargesFor(room.id, data.check_in, data.check_out, conn),
     );
+    if (monthly && q.stay_type !== 'monthly') throw ApiError.unprocessable('A monthly stay is at least 30 nights.');
     enforceMinNights(q, fees, actor);
     const { nights, rate } = q;
-    const total = round2(data.total_amount ?? q.total);
+    const gross = round2(data.total_amount ?? q.total);
+    const disc = discountFields(data, gross);
+    const total = withDiscount(gross, disc.discount_status === 'approved' ? disc.discount_amount : 0);
     const paid = data.amount_paid || 0;
     if (paid > total) throw ApiError.unprocessable('Amount paid cannot exceed the booking total.');
 
@@ -141,12 +146,14 @@ async function createBooking(data, actor, opts = {}) {
       try {
         const [r] = await conn.query(
           `INSERT INTO bookings (reference, room_id, guest_name, guest_email, guest_phone, guests_count,
-              check_in, check_out, stay_type, nights, extra_bedding, pets, discount, holiday_charge, rate_per_night, total_amount, amount_paid, payment_status,
+              check_in, check_out, eta_hours, stay_type, nights, extra_bedding, pets, discount, holiday_charge, discount_amount, discount_reason, discount_status,
+              rate_per_night, total_amount, amount_paid, payment_status,
               status, source, booked_by_user_id, agent_id, agent_name, agent_fee, inquiry_id, notes)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           [
             makeReference(), room.id, data.guest_name, data.guest_email || null, data.guest_phone || null, data.guests_count,
-            data.check_in, data.check_out, q.stay_type, nights, q.extra_bedding, q.pets, q.discount, q.holiday_charge, rate, total, paid, paymentStatus(total, paid),
+            data.check_in, data.check_out, q.eta_hours, q.stay_type, nights, q.extra_bedding, q.pets, q.discount, q.holiday_charge,
+            disc.discount_amount, disc.discount_reason, disc.discount_status, rate, total, paid, paymentStatus(total, paid),
             status, data.source || 'walk_in', actor.id || null, data.agent_id || null, data.agent_name || null, data.agent_fee ?? null,
             data.inquiry_id || null, data.notes || null,
           ],
@@ -179,6 +186,12 @@ async function updateBooking(id, patch, actor) {
     }
     if ('agent_name' in patch) await resolveAgent(conn, patch);
     const next = { ...current, ...patch };
+    const datesTouched = ['room_id', 'check_in', 'check_out', 'eta_hours'].some((k) => k in patch && String(patch[k]) !== String(current[k]));
+    if (datesTouched) {
+      const [[ext]] = await conn.query("SELECT id FROM booking_extensions WHERE booking_id = ? AND status = 'pending' LIMIT 1", [id]);
+      if (ext) throw ApiError.conflict('This booking has an extension waiting for the owner. Approve or reject it first.');
+    }
+    const monthly = 'stay_type' in patch ? patch.stay_type === 'monthly' : current.stay_type === 'monthly';
     if (next.check_out <= next.check_in) throw ApiError.unprocessable('Check-out must be after check-in.');
     const room = await lockRoom(conn, next.room_id);
     if (next.room_id !== current.room_id && room.status !== 'available') {
@@ -188,6 +201,7 @@ async function updateBooking(id, patch, actor) {
       throw ApiError.unprocessable(`Room ${room.code} can accommodate at most ${capacityOf(room)} guests.`);
     }
 
+    if (monthly && !room.rate_monthly) throw ApiError.unprocessable(`Room ${room.code} has no monthly rate yet. The owner can set one in Rooms & Rates.`);
     const datesChanged =
       next.room_id !== current.room_id || next.check_in !== current.check_in || next.check_out !== current.check_out;
     if (datesChanged) {
@@ -197,26 +211,35 @@ async function updateBooking(id, patch, actor) {
 
     const repriced = datesChanged || patch.rate_per_night != null
       || next.guests_count !== current.guests_count || next.extra_bedding !== current.extra_bedding
-      || Number(next.pets || 0) !== Number(current.pets || 0);
+      || Number(next.pets || 0) !== Number(current.pets || 0)
+      || Number(next.eta_hours || 0) !== Number(current.eta_hours || 0) || monthly !== (current.stay_type === 'monthly');
     const keepRate = next.room_id === current.room_id && patch.rate_per_night == null;
     const fees = await getFees(conn);
     const q = quote(
       { ...room, rate_per_night: patch.rate_per_night ?? (keepRate && current.stay_type === '22h' ? current.rate_per_night : room.rate_per_night) },
-      { check_in: next.check_in, check_out: next.check_out, guests_count: next.guests_count, extra_bedding: next.extra_bedding || 0, pets: next.pets || 0 },
+      { check_in: next.check_in, check_out: next.check_out, guests_count: next.guests_count, extra_bedding: next.extra_bedding || 0, pets: next.pets || 0, eta_hours: next.eta_hours || 0, monthly },
       fees,
       await surchargesFor(next.room_id, next.check_in, next.check_out, conn),
     );
+    if (monthly && q.stay_type !== 'monthly') throw ApiError.unprocessable('A monthly stay is at least 30 nights.');
     if (datesChanged) enforceMinNights(q, fees, actor);
     const { nights, rate } = repriced ? q : { nights: current.nights, rate: current.rate_per_night };
-    const total = round2(patch.total_amount ?? (repriced ? q.total : current.total_amount));
+    // Discount: a new amount waits for the owner unless the caller may approve it
+    const oldApplied = current.discount_status === 'approved' ? Number(current.discount_amount) : 0;
+    const disc = 'discount_amount' in patch ? discountFields(patch, Infinity) : current;
+    const newApplied = disc.discount_status === 'approved' ? Number(disc.discount_amount) : 0;
+    const gross = round2(patch.total_amount ?? (repriced ? q.total : Number(current.total_amount) + oldApplied));
+    if (newApplied > gross) throw ApiError.unprocessable('The discount cannot be more than the total.');
+    const total = withDiscount(gross, newApplied);
 
     await conn.query(
-      `UPDATE bookings SET room_id=?, guest_name=?, guest_email=?, guest_phone=?, guests_count=?, check_in=?, check_out=?,
-              stay_type=?, nights=?, extra_bedding=?, pets=?, discount=?, holiday_charge=?, rate_per_night=?, total_amount=?, payment_status=?, agent_id=?,
+      `UPDATE bookings SET room_id=?, guest_name=?, guest_email=?, guest_phone=?, guests_count=?, check_in=?, check_out=?, eta_hours=?,
+              discount_amount=?, discount_reason=?, discount_status=?, stay_type=?, nights=?, extra_bedding=?, pets=?, discount=?, holiday_charge=?, rate_per_night=?, total_amount=?, payment_status=?, agent_id=?,
               agent_name=?, agent_fee=?, source=?, notes=?
         WHERE id = ?`,
       [
-        next.room_id, next.guest_name, next.guest_email, next.guest_phone, next.guests_count, next.check_in, next.check_out,
+        next.room_id, next.guest_name, next.guest_email, next.guest_phone, next.guests_count, next.check_in, next.check_out, Number(next.eta_hours) || 0,
+        disc.discount_amount ?? null, disc.discount_reason ?? null, disc.discount_status ?? null,
         repriced ? q.stay_type : current.stay_type, nights, repriced ? q.extra_bedding : current.extra_bedding, repriced ? q.pets : current.pets, repriced ? q.discount : current.discount,
         repriced ? q.holiday_charge : current.holiday_charge,
         rate, total, paymentStatus(total, current.amount_paid), next.agent_id, next.agent_name || null, next.agent_fee ?? null, next.source, next.notes, id,
@@ -285,6 +308,103 @@ async function resolveAgent(conn, data) {
   return data;
 }
 
+/**
+ * Peso discount fields. `data.discount_approved` (set by the route for the owner) applies it at once;
+ * otherwise the discount waits for the owner. 0 or empty clears it.
+ */
+function discountFields(data, gross) {
+  const amount = round2(Number(data.discount_amount) || 0);
+  if (amount <= 0) return { discount_amount: null, discount_reason: null, discount_status: null };
+  if (amount > gross) throw ApiError.unprocessable('The discount cannot be more than the total.');
+  return {
+    discount_amount: amount,
+    discount_reason: (data.discount_reason || '').trim() || null,
+    discount_status: data.discount_approved ? 'approved' : 'pending',
+  };
+}
+
+/** Owner approves or rejects a waiting discount. Approving takes it off the total. */
+async function decideDiscount(id, decision) {
+  return withTransaction(async (conn) => {
+    const [[b]] = await conn.query('SELECT * FROM bookings WHERE id = ? FOR UPDATE', [id]);
+    if (!b) throw ApiError.notFound('Booking not found');
+    if (b.discount_status !== 'pending') throw ApiError.conflict('This discount was already decided.');
+    if (decision === 'approve') {
+      const total = withDiscount(b.total_amount, b.discount_amount);
+      await conn.query("UPDATE bookings SET discount_status = 'approved', total_amount = ?, payment_status = ? WHERE id = ?",
+        [total, paymentStatus(total, Number(b.amount_paid)), id]);
+    } else {
+      await conn.query("UPDATE bookings SET discount_status = 'rejected' WHERE id = ?", [id]);
+    }
+    return getBooking(id, conn);
+  });
+}
+
+/** What moving the check-out from b.check_out to `newOut` costs (difference of the two quotes). */
+async function extensionPrice(conn, b, room, newOut) {
+  const fees = await getFees(conn);
+  const r = { ...room, rate_per_night: b.stay_type === '22h' ? b.rate_per_night : room.rate_per_night };
+  const base = { check_in: b.check_in, guests_count: b.guests_count, extra_bedding: b.extra_bedding, pets: b.pets, eta_hours: b.eta_hours, monthly: b.stay_type === 'monthly' };
+  const before = quote(r, { ...base, check_out: b.check_out }, fees, await surchargesFor(room.id, b.check_in, b.check_out, conn));
+  const after = quote(r, { ...base, check_out: newOut }, fees, await surchargesFor(room.id, b.check_in, newOut, conn));
+  return { amount: Math.max(0, round2(after.total - before.total)), nights: after.nights };
+}
+
+async function applyExtension(conn, b, amount, nights) {
+  const total = round2(Number(b.total_amount) + amount);
+  await conn.query('UPDATE bookings SET total_amount = ?, payment_status = ?, nights = ? WHERE id = ?',
+    [total, paymentStatus(total, Number(b.amount_paid)), nights ?? b.nights, b.id]);
+}
+
+/**
+ * Extend a confirmed or checked-in stay by whole hours (a night = 24). The room is held right away.
+ * `approved` (owner) adds the price to the total at once; otherwise it waits for the owner.
+ */
+async function extendStay(id, hours, actor, approved) {
+  const add = Math.floor(Number(hours) || 0);
+  if (add < 1) throw ApiError.unprocessable('Choose how long to extend.');
+  return withTransaction(async (conn) => {
+    const [[b]] = await conn.query('SELECT * FROM bookings WHERE id = ? FOR UPDATE', [id]);
+    if (!b) throw ApiError.notFound('Booking not found');
+    if (!['confirmed', 'checked_in'].includes(b.status)) throw ApiError.conflict('Only confirmed or checked-in stays can be extended.');
+    const [[waiting]] = await conn.query("SELECT id FROM booking_extensions WHERE booking_id = ? AND status = 'pending' LIMIT 1", [id]);
+    if (waiting) throw ApiError.conflict('An extension for this stay is already waiting for the owner.');
+    const room = await lockRoom(conn, b.room_id);
+    const newOut = extendCheckOut(b.check_out, { hours: add });
+    const conflicts = await findConflicts(conn, room.id, b.check_out, newOut, id);
+    if (conflicts.length) throw conflictError(conflicts, actor.role !== 'agent');
+    const { amount, nights } = await extensionPrice(conn, b, room, newOut);
+    const [r] = await conn.query(
+      `INSERT INTO booking_extensions (booking_id, hours, old_check_out, new_check_out, amount, status, requested_by, decided_by, decided_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+      [id, add, b.check_out, newOut, amount, approved ? 'approved' : 'pending', actor.id, approved ? actor.id : null, approved ? new Date() : null],
+    );
+    await conn.query('UPDATE bookings SET check_out = ? WHERE id = ?', [newOut, id]);
+    if (approved) await applyExtension(conn, b, amount, nights);
+    return { booking: await getBooking(id, conn), extension: { id: r.insertId, hours: add, amount, new_check_out: newOut, status: approved ? 'approved' : 'pending' } };
+  });
+}
+
+/** Owner decides a waiting extension. Rejecting gives the extra hours back to the room. */
+async function decideExtension(extId, decision, actor) {
+  return withTransaction(async (conn) => {
+    const [[e]] = await conn.query('SELECT * FROM booking_extensions WHERE id = ? FOR UPDATE', [extId]);
+    if (!e) throw ApiError.notFound('Extension not found');
+    if (e.status !== 'pending') throw ApiError.conflict('This extension was already decided.');
+    const [[b]] = await conn.query('SELECT * FROM bookings WHERE id = ? FOR UPDATE', [e.booking_id]);
+    const status = decision === 'approve' ? 'approved' : 'rejected';
+    await conn.query('UPDATE booking_extensions SET status = ?, decided_by = ?, decided_at = NOW() WHERE id = ?', [status, actor.id, extId]);
+    if (status === 'approved') {
+      const room = await lockRoom(conn, b.room_id);
+      const { nights } = await extensionPrice(conn, b, room, b.check_out);
+      await applyExtension(conn, b, Number(e.amount), nights);
+    } else if (b.check_out === e.new_check_out) {
+      await conn.query('UPDATE bookings SET check_out = ? WHERE id = ?', [e.old_check_out, b.id]);
+    }
+    return { id: Number(extId), status, booking: await getBooking(b.id, conn) };
+  });
+}
+
 /** Owner marks an agent commission paid (released) or not. */
 /** Single-booking release/un-release; writes or adjusts the agent_commission expense. */
 async function setCommissionReleased(id, released, { userId = null, method = 'cash' } = {}) {
@@ -314,5 +434,5 @@ async function getBooking(id, conn = pool) {
 module.exports = {
   ACTIVE_STATUSES, REVENUE_STATUSES, TRANSITIONS,
   rangesOverlap, paymentStatus, findConflicts, checkAvailability,
-  createBooking, updateBooking, changeStatus, recordPayment, getBooking, resolveAgent, setCommissionReleased,
+  createBooking, updateBooking, changeStatus, decideDiscount, extendStay, decideExtension, recordPayment, getBooking, resolveAgent, setCommissionReleased,
 };

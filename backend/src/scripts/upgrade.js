@@ -133,6 +133,47 @@ const STEPS = [
         WHERE name = 'owner' AND NOT JSON_CONTAINS(permissions, '"rates.approve"')`,
     ],
   },
+  {
+    name: 'rooms.rate_monthly',
+    check: hasColumn('rooms', 'rate_monthly'),
+    sql: ['ALTER TABLE rooms ADD COLUMN rate_monthly DECIMAL(12,2) NULL AFTER rate_12h'],
+  },
+  {
+    name: 'bookings.eta_monthly',
+    check: hasColumn('bookings', 'eta_hours'),
+    sql: [
+      "ALTER TABLE bookings MODIFY stay_type ENUM('12h','22h','monthly') NOT NULL DEFAULT '22h'",
+      'ALTER TABLE bookings ADD COLUMN eta_hours TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER check_out',
+    ],
+  },
+  {
+    name: 'bookings.discount_request',
+    check: hasColumn('bookings', 'discount_status'),
+    sql: [`ALTER TABLE bookings ADD COLUMN discount_amount DECIMAL(12,2) NULL AFTER holiday_charge,
+      ADD COLUMN discount_reason VARCHAR(200) NULL AFTER discount_amount,
+      ADD COLUMN discount_status ENUM('pending','approved','rejected') NULL AFTER discount_reason`],
+  },
+  {
+    name: 'booking_extensions',
+    check: "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'booking_extensions'",
+    sql: [`CREATE TABLE booking_extensions (
+      id             INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      booking_id     INT UNSIGNED NOT NULL,
+      hours          SMALLINT UNSIGNED NOT NULL,
+      old_check_out  DATETIME NOT NULL,
+      new_check_out  DATETIME NOT NULL,
+      amount         DECIMAL(12,2) NOT NULL DEFAULT 0,
+      status         ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+      requested_by   INT UNSIGNED NULL,
+      decided_by     INT UNSIGNED NULL,
+      decided_at     DATETIME NULL,
+      created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_ext_booking FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE,
+      CONSTRAINT fk_ext_requested FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL,
+      CONSTRAINT fk_ext_decided FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL,
+      INDEX idx_ext_status (status, booking_id)
+    ) ENGINE=InnoDB`],
+  },
 ];
 
 async function main() {

@@ -50,9 +50,17 @@ router.get('/', anyRates, ah(async (_req, res) => {
 }));
 
 /** GET /api/rates/pending-count: for the menu badge. */
-router.get('/pending-count', anyRates, ah(async (_req, res) => {
-  const [[{ n }]] = await pool.query("SELECT COUNT(*) AS n FROM rate_rules WHERE status = 'pending'");
-  res.json({ pending: Number(n) });
+router.get('/pending-count', anyRates, ah(async (req, res) => {
+  // Everything waiting for the owner: rate requests, discounts and extensions
+  const [[c]] = await pool.query(
+    `SELECT (SELECT COUNT(*) FROM rate_rules WHERE status = 'pending') AS rates,
+            (SELECT COUNT(*) FROM bookings WHERE discount_status = 'pending' AND status NOT IN ('cancelled','no_show')) AS discounts,
+            (SELECT COUNT(*) FROM booking_extensions WHERE status = 'pending') AS extensions`,
+  );
+  const rates = Number(c.rates);
+  const discounts = can(req.user, 'rates.approve') ? Number(c.discounts) : 0;
+  const extensions = can(req.user, 'rates.approve') ? Number(c.extensions) : 0;
+  res.json({ pending: rates + discounts + extensions, rates, discounts, extensions });
 }));
 
 const holidaySchema = z.object({

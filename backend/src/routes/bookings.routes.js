@@ -31,6 +31,10 @@ const bookingSchema = z.object({
   pets: z.coerce.number().int().min(0).max(10).default(0),
   check_in: dt('14:00'),
   check_out: dt('12:00'),
+  eta_hours: z.coerce.number().int().min(0).max(3).optional(),
+  stay_type: z.enum(['12h', '22h', 'monthly']).optional(),
+  discount_amount: z.coerce.number().min(0).max(9999999).optional().nullable(),
+  discount_reason: z.string().trim().max(200).optional().nullable(),
   status: z.enum(['pending', 'confirmed']).optional(),
   source: z.enum(['walk_in', 'agent', 'inquiry', 'phone', 'online', 'other']).optional(),
   agent_id: z.coerce.number().int().positive().optional().nullable(),
@@ -142,13 +146,45 @@ router.get('/check-availability', requirePermission('rooms.view'), ah(async (req
   const q = quote(room, {
     check_in: checkIn, check_out: checkOut,
     guests_count: Number(req.query.guests_count) || 1, extra_bedding: Number(req.query.extra_bedding) || 0, pets: Number(req.query.pets) || 0,
+    eta_hours: Math.min(3, Math.max(0, Number(req.query.eta_hours) || 0)), monthly: req.query.stay_type === 'monthly',
   }, fees, await surchargesFor(room.id, checkIn, checkOut));
   res.json({
+    monthly_error: req.query.stay_type === 'monthly' && q.stay_type !== 'monthly'
+      ? (room.rate_monthly ? 'A monthly stay is at least 30 nights.' : `Room ${room.code} has no monthly rate yet.`) : null,
     quote: { ...q, capacity: capacityOf(room) },
     min_nights_error: canBypassMinNights(req.user) ? null : minNightsError(q, fees.min_nights),
     available: result.available,
     conflicts: result.conflicts.map(({ reference, check_in, check_out, status }) => ({ reference, check_in, check_out, status })),
   });
+}));
+
+/** GET /api/bookings/approvals: discounts and extensions waiting for the owner */
+router.get('/approvals', requirePermission('rates.approve'), ah(async (_req, res) => {
+  const [discounts] = await pool.query(
+    `SELECT b.id, b.reference, b.guest_name, b.check_in, b.check_out, b.eta_hours, b.nights, b.stay_type, b.total_amount,
+            b.discount_amount, b.discount_reason, b.discount_status, b.status, r.code AS room_code,
+            COALESCE(ag.full_name, b.agent_name, bu.full_name) AS requested_by_name
+       FROM bookings b JOIN rooms r ON r.id = b.room_id
+       LEFT JOIN users ag ON ag.id = b.agent_id LEFT JOIN users bu ON bu.id = b.booked_by_user_id
+      WHERE b.discount_status = 'pending' AND b.status NOT IN ('cancelled','no_show')
+      ORDER BY b.created_at DESC LIMIT 200`,
+  );
+  const [extensions] = await pool.query(
+    `SELECT e.id, e.booking_id, e.hours, e.old_check_out, e.new_check_out, e.amount, e.status, e.created_at,
+            b.reference, b.guest_name, b.check_in, r.code AS room_code, u.full_name AS requested_by_name
+       FROM booking_extensions e JOIN bookings b ON b.id = e.booking_id JOIN rooms r ON r.id = b.room_id
+       LEFT JOIN users u ON u.id = e.requested_by
+      WHERE e.status = 'pending' ORDER BY e.created_at DESC LIMIT 200`,
+  );
+  res.json({ discounts, extensions });
+}));
+
+/** POST /api/bookings/extensions/:extId/decision {decision} (owner) */
+router.post('/extensions/:extId/decision', requirePermission('rates.approve'), ah(async (req, res) => {
+  const { decision } = parse(z.object({ decision: z.enum(['approve', 'reject']) }), req.body);
+  const out = await svc.decideExtension(Number(req.params.extId), decision, req.user);
+  audit(req, `extension.${decision}`, 'booking', out.booking.id, { extension_id: out.id });
+  res.json({ ...out, booking: hideCommission(req.user, out.booking) });
 }));
 
 router.get('/:id', requirePermission('bookings.view_all', 'bookings.view_own'), ah(async (req, res) => {
@@ -158,7 +194,12 @@ router.get('/:id', requirePermission('bookings.view_all', 'bookings.view_own'), 
       WHERE p.booking_id = ? ORDER BY p.paid_at`,
     [b.id],
   );
-  res.json(hideCommission(req.user, { ...b, payments }));
+  const [extensions] = await pool.query(
+    `SELECT e.id, e.hours, e.old_check_out, e.new_check_out, e.amount, e.status, e.created_at, u.full_name AS requested_by_name
+       FROM booking_extensions e LEFT JOIN users u ON u.id = e.requested_by WHERE e.booking_id = ? ORDER BY e.id`,
+    [b.id],
+  );
+  res.json(hideCommission(req.user, { ...b, payments, extensions }));
 }));
 
 router.post('/', requirePermission('bookings.create'), ah(async (req, res) => {
@@ -174,6 +215,7 @@ router.post('/', requirePermission('bookings.create'), ah(async (req, res) => {
     delete data.total_amount;
   }
   if (data.agent_id) data.source = data.source || 'agent';
+  data.discount_approved = can(req.user, 'rates.approve');
   const booking = await svc.createBooking(data, req.user);
   audit(req, 'booking.create', 'booking', booking.id, { reference: booking.reference, room: booking.room_code });
   res.status(201).json(hideCommission(req.user, booking));
@@ -204,6 +246,11 @@ router.patch('/:id', requirePermission('bookings.update', 'bookings.update_own')
     delete patch.agent_id; delete patch.agent_name; delete patch.source; delete patch.rate_per_night; delete patch.total_amount;
   }
   if (!can(req.user, 'bookings.approve')) { delete patch.rate_per_night; delete patch.total_amount; }
+  if ('discount_amount' in patch) {
+    const same = Number(patch.discount_amount || 0) === Number(current.discount_amount || 0)
+      && (patch.discount_reason || null) === (current.discount_reason || null);
+    if (same) { delete patch.discount_amount; delete patch.discount_reason; } else patch.discount_approved = can(req.user, 'rates.approve');
+  }
   const booking = await svc.updateBooking(current.id, patch, req.user);
   audit(req, 'booking.update', 'booking', booking.id, patch);
   res.json(hideCommission(req.user, booking));
@@ -240,6 +287,23 @@ router.post('/:id/payments', requirePermission('payments.record'), ah(async (req
   const updated = await svc.recordPayment(b.id, body, req.user);
   audit(req, 'booking.payment', 'booking', b.id, body);
   res.status(201).json(hideCommission(req.user, updated));
+}));
+
+/** POST /api/bookings/:id/extend {hours}: owner applies at once; an agent's extension waits for the owner */
+router.post('/:id/extend', requirePermission('bookings.update', 'bookings.update_own'), ah(async (req, res) => {
+  const { hours } = parse(z.object({ hours: z.coerce.number().int().min(1).max(24 * 30) }), req.body);
+  const b = await loadScoped(req);
+  const out = await svc.extendStay(b.id, hours, req.user, can(req.user, 'bookings.approve'));
+  audit(req, 'booking.extend', 'booking', b.id, out.extension);
+  res.status(201).json({ ...out, booking: hideCommission(req.user, out.booking) });
+}));
+
+/** POST /api/bookings/:id/discount-decision {decision} (owner) */
+router.post('/:id/discount-decision', requirePermission('rates.approve'), ah(async (req, res) => {
+  const { decision } = parse(z.object({ decision: z.enum(['approve', 'reject']) }), req.body);
+  const updated = await svc.decideDiscount(Number(req.params.id), decision);
+  audit(req, `discount.${decision}`, 'booking', updated.id, { amount: updated.discount_amount });
+  res.json(hideCommission(req.user, updated));
 }));
 
 /** POST /api/bookings/:id/commission-release { released }: owner marks the agent commission paid */

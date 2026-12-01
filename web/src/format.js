@@ -24,7 +24,8 @@ export const fmtTime = (s) => {
   return `${((h + 11) % 12) + 1}:${String(mi).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 };
 /** '12 hours' for a short stay, otherwise 'N nights' */
-export const stayLabel = (b) => (b.stay_type === '12h' ? '12 hours' : `${b.nights} night${b.nights === 1 ? '' : 's'}`);
+export const stayLabel = (b) => (b.stay_type === '12h' ? '12 hours'
+  : b.stay_type === 'monthly' ? `Monthly · ${b.nights} nights` : `${b.nights} night${b.nights === 1 ? '' : 's'}`);
 export const fmtDateTime = (s) => `${fmtDate(s)} · ${fmtTime(s)}`;
 
 /** The hotel's timezone: every date and time in the app is Philippine time, whatever the device clock says. */
@@ -56,7 +57,22 @@ export const addDays = (s, n) => {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
-export const daysBetween = (a, b) => Math.round((new Date(`${b.slice(0, 10)}T00:00:00Z`) - new Date(`${a.slice(0, 10)}T00:00:00Z`)) / 86400000);
+/** 'YYYY-MM-DD HH:MM' (or with T) moved by h hours -> 'YYYY-MM-DD HH:MM' */
+export const addHoursStr = (s, h) => {
+  const d = new Date(`${s.slice(0, 10)}T${s.slice(11, 16)}:00Z`);
+  return new Date(d.getTime() + h * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+};
+/** A time, or an ETA range when the guest may arrive up to `eta` hours later: '10:00 AM – 11:00 AM' */
+export const fmtRange = (s, eta = 0) => (Number(eta) > 0 ? `${fmtClock(s)} – ${fmtClock(addHoursStr(s, Number(eta)))}` : fmtClock(s));
+/** Check-out shown for a booking: stored check_out includes the ETA window, so the range ends there */
+export const checkOutRange = (b) => fmtRange(Number(b.eta_hours) > 0 ? addHoursStr(b.check_out, -Number(b.eta_hours)) : b.check_out, b.eta_hours);
+export const TERMS = [
+  'Down payment is NON-REFUNDABLE.',
+  'No adjustments to the check-in / check-out time.',
+  'Priority goes to guests who paid a down payment.',
+  'No moving or rescheduling of the booking.',
+];
+export const daysBetween =(a, b) => Math.round((new Date(`${b.slice(0, 10)}T00:00:00Z`) - new Date(`${a.slice(0, 10)}T00:00:00Z`)) / 86400000);
 
 export const STATUS = {
   pending: { label: 'Pending', tone: 'amber' },
@@ -83,7 +99,7 @@ export const EXPENSE_CATS = {
 };
 
 /* ---------- Spreadsheet-style helpers ---------- */
-export const stayShort = (b) => (b.stay_type === '12h' ? '12 HRS' : `${b.nights}N`);
+export const stayShort = (b) => (b.stay_type === '12h' ? '12 HRS' : b.stay_type === 'monthly' ? 'MONTHLY' : `${b.nights}N`);
 export const thisMonth = () => todayStr().slice(0, 7);
 export const monthLabel = (m) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 export const shiftMonthStr = (m, n) => {

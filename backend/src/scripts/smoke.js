@@ -48,7 +48,7 @@ async function main() {
 
   // ---------- booking + double-booking ----------
   const [[room]] = await pool.query("SELECT id, code FROM rooms WHERE status='available' ORDER BY id DESC LIMIT 1");
-  const base = d.addDays(d.today(), 200 + Math.floor(Math.random() * 150)); // far future, clear dates
+  const base = d.addDays(d.today(), 200 + Math.floor(Math.random() * 120)); // far future, clear dates (base + 30 stays inside the 365-day window)
   await pool.query('DELETE FROM bookings WHERE room_id = ? AND check_in >= ? AND check_in < ?', [room.id, base, d.addDays(base, 10)]);
   const mk = (tok, ci, co, extra = {}) => call(tok, 'POST', '/bookings', {
     room_id: room.id, guest_name: 'Smoke Test', guests_count: 1, check_in: ci, check_out: co, ...extra,
@@ -337,6 +337,66 @@ async function main() {
     const reset = await call(owner, 'POST', '/rates/min-nights', { min_nights: 0 });
     check('owner change applies at once', reset.body?.status === 'approved' && (await tryShort()).status === 200);
     await pool.query("DELETE FROM rate_rules WHERE name IN ('Smoke Holiday', 'Smoke Reject') OR (kind = 'min_nights' AND id IN (?, ?))", [mn.body.id, reset.body.id]);
+  }
+
+  // ---------- ETA window, monthly stays, discounts, extensions ----------
+  {
+    const x = d.addDays(d.today(), 60 + Math.floor(Math.random() * 20));
+    await pool.query('DELETE FROM bookings WHERE room_id = ? AND check_out > ? AND check_in < ?', [room.id, `${x} 00:00:00`, `${d.addDays(x, 45)} 00:00:00`]);
+    const rate = Number((await call(owner, 'GET', '/rooms')).body.find((r) => r.id === room.id).rate_per_night);
+    const cancel = (id) => call(owner, 'POST', `/bookings/${id}/status`, { status: 'cancelled' });
+
+    const eta = await mk(owner, `${x}T10:00`, `${d.addDays(x, 1)}T09:00`, { status: 'confirmed', eta_hours: 1 });
+    check('ETA booking: 1 night price, late window not charged', eta.status === 201 && Number(eta.body.total_amount) === rate && eta.body.eta_hours === 1, JSON.stringify(eta.body));
+    check('ETA window holds the room until the latest check-out', (await mk(agent, `${d.addDays(x, 1)}T08:30`, `${d.addDays(x, 2)}T06:30`)).status === 409);
+
+    const mStart = d.addDays(x, 3);
+    const mEnd = `${d.addDays(mStart, 30)}T12:00`;
+    await call(owner, 'PATCH', `/rooms/${room.id}`, { rate_monthly: null });
+    check('monthly needs a monthly rate (422)', (await mk(agent, `${mStart}T14:00`, mEnd, { stay_type: 'monthly' })).status === 422);
+    check('admin cannot set the monthly rate (403)', (await call(admin, 'PATCH', `/rooms/${room.id}`, { rate_monthly: 20000 })).status === 403);
+    await call(owner, 'PATCH', `/rooms/${room.id}`, { rate_monthly: 20000 });
+    const avail = (await call(agent, 'GET', `/bookings/check-availability?room_id=${room.id}&check_in=${mStart}T14:00&check_out=${mEnd}&stay_type=monthly`)).body;
+    check('monthly quote uses the monthly rate', avail.quote?.total === 20000 && avail.quote?.stay_type === 'monthly', JSON.stringify(avail.quote));
+    const mon = await mk(agent, `${mStart}T14:00`, mEnd, { stay_type: 'monthly', discount_amount: 1000, discount_reason: 'Long stay' });
+    check('agent monthly booking at the monthly rate', mon.status === 201 && mon.body.stay_type === 'monthly' && Number(mon.body.total_amount) === 20000, JSON.stringify(mon.body));
+    check('agent discount waits for the owner (full price kept)', mon.body?.discount_status === 'pending' && Number(mon.body.discount_amount) === 1000);
+    const appr = (await call(owner, 'GET', '/bookings/approvals')).body;
+    check('owner sees the discount in approvals', appr.discounts?.some((b) => b.id === mon.body.id));
+    check('agent cannot open approvals (403)', (await call(agent, 'GET', '/bookings/approvals')).status === 403);
+    check('admin cannot approve a discount (403)', (await call(admin, 'POST', `/bookings/${mon.body.id}/discount-decision`, { decision: 'approve' })).status === 403);
+    const dOk = await call(owner, 'POST', `/bookings/${mon.body.id}/discount-decision`, { decision: 'approve' });
+    check('owner approves: total drops by the discount', Number(dOk.body?.total_amount) === 19000 && dOk.body.discount_status === 'approved', JSON.stringify(dOk.body));
+    check('decided discount cannot be decided again (409)', (await call(owner, 'POST', `/bookings/${mon.body.id}/discount-decision`, { decision: 'reject' })).status === 409);
+    await cancel(mon.body.id);
+
+    const od = await mk(owner, `${mStart}T14:00`, `${d.addDays(mStart, 1)}T12:00`, { status: 'confirmed', discount_amount: 200, discount_reason: 'Regular' });
+    check("owner's own discount applies at once", od.body?.discount_status === 'approved' && Number(od.body.total_amount) === rate - 200, JSON.stringify(od.body));
+    await cancel(od.body.id);
+
+    const ext = await call(owner, 'POST', `/bookings/${eta.body.id}/extend`, { hours: 2 });
+    check('owner extends 2 hours: applied, +2 x extension fee', ext.status === 201 && ext.body.extension.status === 'approved'
+      && Number(ext.body.booking.total_amount) === rate + 300 && ext.body.booking.check_out.endsWith('11:00:00'), JSON.stringify(ext.body));
+
+    const y = d.addDays(x, 36);
+    const ab = await mk(agent, `${y}T14:00`, `${d.addDays(y, 1)}T12:00`);
+    check('agent cannot extend a pending booking (409)', (await call(agent, 'POST', `/bookings/${ab.body.id}/extend`, { hours: 24 })).status === 409);
+    await call(owner, 'POST', `/bookings/${ab.body.id}/status`, { status: 'confirmed' });
+    const ae = await call(agent, 'POST', `/bookings/${ab.body.id}/extend`, { hours: 24 });
+    check('agent extension waits for the owner (price unchanged)', ae.status === 201 && ae.body.extension.status === 'pending'
+      && Number(ae.body.booking.total_amount) === rate, JSON.stringify(ae.body));
+    check('pending extension holds the room', (await mk(owner, `${d.addDays(y, 1)}T14:00`, `${d.addDays(y, 2)}T12:00`)).status === 409);
+    check('second extension while one waits (409)', (await call(agent, 'POST', `/bookings/${ab.body.id}/extend`, { hours: 2 })).status === 409);
+    check('menu count includes the extension', (await call(owner, 'GET', '/rates/pending-count')).body.extensions >= 1);
+    const eOk = await call(owner, 'POST', `/bookings/extensions/${ae.body.extension.id}/decision`, { decision: 'approve' });
+    check('owner approves the extension: +1 night', Number(eOk.body?.booking?.total_amount) === rate * 2 && eOk.body.booking.nights === 2, JSON.stringify(eOk.body));
+    const ae2 = await call(agent, 'POST', `/bookings/${ab.body.id}/extend`, { hours: 2 });
+    const eNo = await call(owner, 'POST', `/bookings/extensions/${ae2.body.extension.id}/decision`, { decision: 'reject' });
+    check('rejected extension gives the hours back', eNo.body?.booking?.check_out === `${d.addDays(y, 2)} 12:00:00`, JSON.stringify(eNo.body));
+    const detail = (await call(agent, 'GET', `/bookings/${ab.body.id}`)).body;
+    check('booking detail lists its extensions', detail.extensions?.length === 2);
+    await cancel(ab.body.id); await cancel(eta.body.id);
+    await call(owner, 'PATCH', `/rooms/${room.id}`, { rate_monthly: null });
   }
 
   // ---------- user management ----------

@@ -17,6 +17,8 @@ DROP TABLE IF EXISTS settings;
 DROP TABLE IF EXISTS inquiries;
 DROP TABLE IF EXISTS expenses;
 DROP TABLE IF EXISTS expense_categories;
+DROP TABLE IF EXISTS rate_rules;
+DROP TABLE IF EXISTS booking_extensions;
 DROP TABLE IF EXISTS payments;
 DROP TABLE IF EXISTS bookings;
 DROP TABLE IF EXISTS room_images;
@@ -70,6 +72,7 @@ CREATE TABLE rooms (
   amenities      JSON         NULL,                    -- ["Wi-Fi","Aircon",...]
   rate_per_night DECIMAL(12,2) NOT NULL,                -- 22-hour (overnight) stay
   rate_12h       DECIMAL(12,2) NULL,                    -- 12-hour short stay
+  rate_monthly   DECIMAL(12,2) NULL,                    -- 30-night monthly stay (NULL = no monthly stays)
   max_occupancy  TINYINT UNSIGNED NOT NULL DEFAULT 2,   -- "good for" (standard) guests
   max_capacity   TINYINT UNSIGNED NULL,                 -- most guests with extra charges (NULL = max_occupancy)
   status         ENUM('available','maintenance','inactive') NOT NULL DEFAULT 'available',
@@ -135,12 +138,16 @@ CREATE TABLE bookings (
   guests_count       TINYINT UNSIGNED NOT NULL DEFAULT 1,
   check_in           DATETIME     NOT NULL,
   check_out          DATETIME     NOT NULL,
-  stay_type          ENUM('12h','22h') NOT NULL DEFAULT '22h',
+  eta_hours          TINYINT UNSIGNED NOT NULL DEFAULT 0, -- ETA window: guest may arrive up to N hours late (check_out includes it)
+  stay_type          ENUM('12h','22h','monthly') NOT NULL DEFAULT '22h',
   nights             SMALLINT UNSIGNED NOT NULL,          -- 0 for a 12-hour stay
   extra_bedding      TINYINT UNSIGNED NOT NULL DEFAULT 0, -- extra guests given a full bed set
   pets               TINYINT UNSIGNED NOT NULL DEFAULT 0, -- small pets (fee once per stay)
   discount           DECIMAL(12,2) NOT NULL DEFAULT 0,    -- long-stay discount taken off the room charge
   holiday_charge     DECIMAL(12,2) NOT NULL DEFAULT 0,    -- approved holiday rates added to the room charge
+  discount_amount    DECIMAL(12,2) NULL,                  -- optional peso discount (agent asks, owner approves)
+  discount_reason    VARCHAR(200) NULL,
+  discount_status    ENUM('pending','approved','rejected') NULL, -- only an approved discount is taken off the total
   rate_per_night     DECIMAL(12,2) NOT NULL,
   total_amount       DECIMAL(12,2) NOT NULL,
   amount_paid        DECIMAL(12,2) NOT NULL DEFAULT 0.00,
@@ -175,6 +182,24 @@ ALTER TABLE inquiries
   ADD CONSTRAINT fk_inquiries_booking FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE SET NULL;
 
 -- Payment ledger (down-payments, balances, refunds)
+CREATE TABLE booking_extensions (
+  id             INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  booking_id     INT UNSIGNED NOT NULL,
+  hours          SMALLINT UNSIGNED NOT NULL,            -- extra hours (a night = 24)
+  old_check_out  DATETIME NOT NULL,
+  new_check_out  DATETIME NOT NULL,
+  amount         DECIMAL(12,2) NOT NULL DEFAULT 0,      -- added to the total once approved
+  status         ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+  requested_by   INT UNSIGNED NULL,
+  decided_by     INT UNSIGNED NULL,
+  decided_at     DATETIME NULL,
+  created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ext_booking FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ext_requested FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_ext_decided FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL,
+  INDEX idx_ext_status (status, booking_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE payments (
   id           INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   booking_id   INT UNSIGNED NOT NULL,

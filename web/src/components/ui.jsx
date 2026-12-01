@@ -27,9 +27,9 @@ export function Stat({ label, value, sub, icon: Icon, accent }) {
   );
 }
 
-export function Field({ label, error, children, className = '' }) {
+export function Field({ label, error, children, className = '', style }) {
   return (
-    <label className={`field ${className}`}>
+    <label className={`field ${className}`} style={style}>
       <span>{label}</span>
       {children}
       {error && <small className="error-text">{error}</small>}
