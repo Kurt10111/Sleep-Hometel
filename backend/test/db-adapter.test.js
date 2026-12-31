@@ -51,8 +51,8 @@ test('hotelClock writes Manila wall-clock time', () => {
   assert.equal(hotelClock(new Date('2026-12-31T16:30:05Z')), '2027-01-01 00:30:05');
 });
 
-test('NOW() becomes the hotel clock cut to whole seconds (never rounded into the future)', () => {
+test('NOW() becomes hotel_now(), the hotel clock independent of the connection time zone', () => {
   assert.equal(withNow('UPDATE x SET a = NOW(), b = now() WHERE id = ?'),
-    "UPDATE x SET a = date_trunc('second', LOCALTIMESTAMP), b = date_trunc('second', LOCALTIMESTAMP) WHERE id = ?");
+    'UPDATE x SET a = hotel_now(), b = hotel_now() WHERE id = ?');
   assert.equal(withNow('SELECT known_now() FROM t'), 'SELECT known_now() FROM t');
 });

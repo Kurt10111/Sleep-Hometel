@@ -110,8 +110,8 @@ function mapError(e) {
 }
 
 /** Run on a pg Pool or PoolClient and shape the result like mysql2. */
-/** NOW() as the hotel's wall-clock time, cut to whole seconds: TIMESTAMP(0) would round .5s up into the future. */
-const NOW_SQL = "date_trunc('second', LOCALTIMESTAMP)";
+/** NOW() as the hotel's wall-clock time to the second (schema function), whatever the connection's time zone. */
+const NOW_SQL = 'hotel_now()';
 const withNow = (sql) => sql.replace(/\bNOW\(\)/gi, NOW_SQL);
 
 async function run(target, sql, params) {
@@ -139,8 +139,7 @@ const raw = new pg.Pool({
   idleTimeoutMillis: serverless ? 10_000 : 30_000,
   connectionTimeoutMillis: 15_000,
 });
-// NOW()/LOCALTIMESTAMP follow the database's own time zone, set to the hotel's by the schema
-// (ALTER DATABASE ... SET timezone). Poolers like Neon's do not keep per-connection SET, so it lives there.
+// NOW() in app SQL becomes hotel_now(), which does not depend on the connection's time zone
 raw.on('error', (e) => console.error('Database connection error:', e.message));
 
 function wrapClient(client) {

@@ -42,7 +42,7 @@ const login = async (id) => (await call(null, 'POST', '/auth/login', { identifie
 
 async function main() {
   // ---------- clock: database times are the hotel's local time ----------
-  const [[clock]] = await pool.query("SELECT to_char(LOCALTIMESTAMP, 'YYYY-MM-DD HH24:MI:SS') AS t");
+  const [[clock]] = await pool.query("SELECT to_char(hotel_now(), 'YYYY-MM-DD HH24:MI:SS') AS t");
   const drift = Math.abs(new Date(clock.t.replace(' ', 'T')) - new Date(d.now().replace(' ', 'T'))) / 60000;
   check('database NOW() is hotel local time (within 2 min)', drift < 2, `db ${clock.t} vs hotel ${d.now()}`);
 
@@ -325,7 +325,7 @@ async function main() {
   }
 
   {
-    const [[fut]] = await pool.query('SELECT COUNT(*) AS n FROM bookings WHERE created_at > LOCALTIMESTAMP');
+    const [[fut]] = await pool.query('SELECT COUNT(*) AS n FROM bookings WHERE created_at > hotel_now()');
     check('no booking is stamped as received in the future (newest-first stays true)', fut.n === 0, `${fut.n} rows`);
   }
 
