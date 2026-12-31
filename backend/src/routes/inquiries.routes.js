@@ -12,7 +12,7 @@ router.get('/', ah(async (req, res) => {
   const where = [];
   const params = [];
   if (req.query.status) { where.push('i.status = ?'); params.push(req.query.status); }
-  if (req.query.q) { where.push('(i.guest_name LIKE ? OR i.guest_email LIKE ?)'); params.push(`%${req.query.q}%`, `%${req.query.q}%`); }
+  if (req.query.q) { where.push('(i.guest_name ILIKE ? OR i.guest_email ILIKE ?)'); params.push(`%${req.query.q}%`, `%${req.query.q}%`); }
   const [rows] = await pool.query(
     `SELECT i.*, r.code AS room_code, r.name AS room_name, u.full_name AS handled_by_name, b.reference AS booking_reference
        FROM inquiries i
@@ -20,7 +20,7 @@ router.get('/', ah(async (req, res) => {
        LEFT JOIN users u ON u.id = i.handled_by
        LEFT JOIN bookings b ON b.id = i.booking_id
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-      ORDER BY FIELD(i.status,'new','contacted','converted','declined'), i.created_at DESC
+      ORDER BY CASE i.status WHEN 'new' THEN 1 WHEN 'contacted' THEN 2 WHEN 'converted' THEN 3 ELSE 4 END, i.created_at DESC
       LIMIT 300`,
     params,
   );

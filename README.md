@@ -4,10 +4,10 @@ Full-stack system for a small hotel / rental business.
 
 | Part | Stack | Folder |
 |---|---|---|
-| API | Node.js 20 + Express, MySQL 8 (`mysql2`), JWT, zod | [`backend/`](backend) |
+| API | Node.js 20 + Express, PostgreSQL 16 / Neon (`pg`), JWT, zod | [`backend/`](backend) |
 | Web | React 18 + Vite, React Router, Recharts | [`web/`](web) |
 | Mobile | React Native (Expo SDK 52), React Navigation | [`mobile/`](mobile) |
-| Database | MySQL schema, triggers, reference data | [`database/schema.sql`](database/schema.sql) |
+| Database | PostgreSQL schema, triggers, reference data | [`database/schema.sql`](database/schema.sql) |
 
 Black, white & purple theme throughout: white pages and off-white cards, a near-black sidebar and headings, purple buttons, highlights and charts, and soft lavender badges.
 
@@ -15,21 +15,21 @@ Black, white & purple theme throughout: white pages and off-white cards, a near-
 
 ## Quick start
 
-### 1. MySQL
+### 1. PostgreSQL
 
-Use an existing MySQL 8 server, or start one with Docker:
+Use a free [Neon](https://neon.tech) database, any PostgreSQL 14+ server, or start one with Docker:
 
 ```bash
-docker compose up -d          # MySQL on localhost:3318, root password "devpass"
+docker compose up -d          # PostgreSQL on localhost:5434, password "devpass"
 ```
 
 ### 2. API
 
 ```bash
 cd backend
-cp .env.example .env          # set DB_HOST / DB_PORT / DB_USER / DB_PASSWORD / JWT_SECRET
+cp .env.example .env          # set DATABASE_URL and JWT_SECRET
 npm install
-npm run db:migrate            # fresh install only: creates the database, tables and triggers (refuses if accounts exist; FORCE_WIPE=1 to erase)
+npm run db:migrate            # fresh install only: creates the tables and triggers (refuses if accounts exist; FORCE_WIPE=1 to erase)
 npm run db:seed               # demo users, 6 rooms with photos, ~14 months of bookings/expenses
 npm run db:upgrade            # existing database: add new columns/tables WITHOUT deleting data (safe to re-run)
 npm run dev                   # http://localhost:4000/api
@@ -38,8 +38,8 @@ npm run dev                   # http://localhost:4000/api
 Checks:
 
 ```bash
-npm test                      # unit tests: overlap rule, dates, report windows, schema parser
-npm run smoke                 # 166 end-to-end checks against the running API (RBAC, double-booking, races, reports)
+npm test                      # unit tests: overlap rule, dates, report windows, database adapter, schema
+npm run smoke                 # 202 end-to-end checks against the running API (RBAC, double-booking, races, reports)
 ```
 
 ### 3. Web
@@ -53,7 +53,9 @@ npm run dev                   # http://localhost:5173  (proxies /api to :4000)
 - `/`: public room showcase and inquiry form, no login needed
 - `/login`: staff sign-in; each role is routed to its own dashboard at `/app/...`
 
-For production, the API serves the built web app itself (same address, no CORS). See [docs/DEPLOY.md](docs/DEPLOY.md).
+For production, the API serves the built web app itself (same address, no CORS). See [docs/DEPLOY.md](docs/DEPLOY.md) for a VPS, or [docs/DEPLOY-VERCEL.md](docs/DEPLOY-VERCEL.md) for the free Neon + Vercel setup.
+
+Moving from the old MySQL database: `npm run db:copy-from-mysql` (in `backend/`) copies every row and uploaded image into PostgreSQL. See the Vercel guide, step 3.
 
 ### 4. Mobile (Expo)
 
@@ -111,7 +113,7 @@ Three layers, all in [`backend/src/services/bookingService.js`](backend/src/serv
 2. **Overlap check under the lock.** The service then looks for an active booking (`pending`, `confirmed`, `checked_in`) where
    `existing.check_in < new.check_out AND existing.check_out > new.check_in`.
    Intervals are half-open, so a 12:00 check-out followed by a 14:00 (or 12:00) check-in on the same day is allowed. A late check-out at 15:00 that runs into a 14:00 arrival is rejected.
-3. **Database triggers.** `BEFORE INSERT` and `BEFORE UPDATE` triggers on `bookings` repeat the overlap test and `SIGNAL` an error. This catches any write that bypasses the API, such as a manual SQL insert.
+3. **Database trigger.** A `BEFORE INSERT OR UPDATE` trigger on `bookings` repeats the overlap test and raises a `DOUBLE_BOOKING` error. This catches any write that bypasses the API, such as a manual SQL insert.
 
 Pending bookings hold the room. That covers agent bookings waiting for approval. Public inquiries do **not** hold a room. They become bookings only when staff convert them, through the same locked path, so approving an inquiry can never double-book. The UI also checks availability live as dates are typed (`GET /api/bookings/check-availability`), and the server re-checks on submit.
 
@@ -164,13 +166,14 @@ Verified by `npm run smoke`: 8 parallel requests for the same free slot produce 
 database/schema.sql            tables, FKs, indexes, overlap triggers, roles/categories/settings
 backend/src/
   app.js, server.js            Express setup (helmet, CORS, JSON, static /uploads)
-  config/                      env + mysql2 pool + withTransaction()
+  config/                      env + pg pool with a MySQL-style query() adapter + withTransaction()
   middleware/auth.js           JWT authenticate, requirePermission, requireRole
   middleware/error.js          maps DB/validation errors to clean JSON (409 for DOUBLE_BOOKING)
   services/bookingService.js   locked create/update/status/payment + overlap logic
   services/reportService.js    period windows, gross/expenses/net, breakdowns
   routes/                      auth, public, users, rooms, bookings, expenses, reports, inquiries, admin
-  scripts/                     migrate.js (DELIMITER-aware), seed.js, smoke.js
+  scripts/                     migrate.js, upgrade.js, seed.js, smoke.js, copy-from-mysql.js
+api/index.js                   Vercel entry (hands /api and /uploads/f to Express); see vercel.json
 web/src/
   pages/                       Login, Showcase, Dashboard, Bookings, Availability, Rooms,
                                Expenses, Reports, Inquiries, Users, Settings, AuditLog
@@ -191,5 +194,5 @@ Full guide: [docs/DEPLOY.md](docs/DEPLOY.md).
 - Cross-origin API access is off in production unless `CORS_ORIGINS` lists the allowed sites.
 - `npm run db:seed` (demo data) is disabled in production. Use `npm run create-superadmin` on a fresh install.
 - `npm run db:migrate` **drops and recreates** all tables. It refuses on a database that has accounts unless `FORCE_WIPE=1`.
-- Uploaded room photos are stored in `backend/uploads/`. Back up this folder, or switch to object storage.
-- The 8 room posters ship in `backend/seed-assets/`; the server copies any missing one into `uploads/` on start.
+- Uploaded room photos, QR codes and receipts are stored in the database (`stored_files`), so a database backup covers them. Receipts are only sent to signed-in staff.
+- The 8 room posters ship in `backend/seed-assets/`; the server copies any missing one into `uploads/` on start, and the Vercel build copies them into `web/dist/uploads/`.

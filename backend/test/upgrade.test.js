@@ -1,17 +1,32 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { STEPS } = require('../src/scripts/upgrade');
+const { readSchema, TABLES } = require('../src/scripts/schema');
 
-test('upgrade has a guarded step for every schema change', () => {
-  const names = STEPS.map((s) => s.name);
-  for (const n of ['bookings.agent_name', 'bookings.agent_fee', 'bookings.commission_released_at', 'bank_deposits',
-    'expense_categories', 'roles.permissions', 'settings.monthly_target_sales', 'bookings.commission_expense_id',
-    'rate_rules', 'bookings.holiday_charge', 'roles.finance_admin',
-    'rooms.rate_monthly', 'bookings.eta_monthly', 'bookings.discount_request', 'booking_extensions', 'roles.owner_users', 'payments.maya', 'payment_methods', 'payment_proofs', 'settings.dp_percent']) {
-    assert.ok(names.includes(n), n);
+const sql = readSchema();
+
+test('schema creates every table the app uses, and only if missing', () => {
+  for (const t of TABLES) {
+    assert.match(sql, new RegExp(`CREATE TABLE IF NOT EXISTS ${t} \\(`), t);
   }
-  for (const s of STEPS) {
-    assert.match(s.check, /^SELECT/i);
-    assert.ok(s.sql.length > 0);
-  }
+  assert.doesNotMatch(sql, /CREATE TABLE (?!IF NOT EXISTS)/, 'every CREATE TABLE is IF NOT EXISTS');
+  assert.doesNotMatch(sql, /CREATE INDEX (?!IF NOT EXISTS)/, 'every CREATE INDEX is IF NOT EXISTS');
+});
+
+test('default rows never overwrite what the hotel changed', () => {
+  const inserts = sql.match(/INSERT INTO[\s\S]*?;/g) || [];
+  assert.ok(inserts.length >= 4);
+  for (const s of inserts) assert.match(s, /ON CONFLICT .* DO NOTHING;$/s);
+});
+
+test('double-booking guard and hotel time zone are in the schema', () => {
+  assert.match(sql, /CREATE TRIGGER trg_bookings_no_overlap BEFORE INSERT OR UPDATE ON bookings/);
+  assert.match(sql, /DOUBLE_BOOKING/);
+  assert.match(sql, /SET timezone TO %L', current_database\(\), 'Asia\/Manila'/);
+});
+
+test('every role and down-payment default is seeded', () => {
+  for (const r of ['superadmin', 'owner', 'admin', 'agent']) assert.match(sql, new RegExp(`\\('${r}'`));
+  assert.match(sql, /'users\.manage'|"users\.manage"/);
+  assert.match(sql, /\('dp_percent', '50'\)/);
+  assert.match(sql, /\('gcash', 'GCash', 1\)/);
 });

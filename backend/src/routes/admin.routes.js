@@ -2,10 +2,10 @@
 const router = require('express').Router();
 const { z } = require('zod');
 const { pool } = require('../config/db');
-const path = require('path');
 const { ah, parse, ApiError } = require('../utils/http');
 const dp = require('../services/downPayment');
 const { imageUpload } = require('../utils/imageUpload');
+const files = require('../services/files');
 const { authenticate, requirePermission } = require('../middleware/auth');
 const { audit } = require('../services/audit');
 
@@ -20,7 +20,7 @@ router.put('/settings', requirePermission('settings.manage'), ah(async (req, res
   const body = parse(z.record(z.string().regex(/^[a-z_]{2,64}$/), z.string().max(2000)), req.body);
   for (const [k, v] of Object.entries(body)) {
     await pool.query(
-      'INSERT INTO settings (setting_key, setting_value, updated_by) VALUES (?,?,?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by)',
+      'INSERT INTO settings (setting_key, setting_value, updated_by) VALUES (?,?,?) ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_by = EXCLUDED.updated_by',
       [k, v, req.user.id],
     );
   }
@@ -31,16 +31,14 @@ router.put('/settings', requirePermission('settings.manage'), ah(async (req, res
 /* ---------------------------------------------------------------------------
  * Payment methods for the online down payment (Superadmin): details, QR code, on/off
  * ------------------------------------------------------------------------- */
-dp.ensureDirs();
-const qrUpload = imageUpload(dp.QR_DIR);
-const qrPath = (file) => `/uploads/payment/${file}`;
+const qrUpload = imageUpload();
 
 async function loadMethod(id) {
   const [[m]] = await pool.query('SELECT * FROM payment_methods WHERE id = ?', [id]);
   if (!m) throw ApiError.notFound('Payment method not found');
   return m;
 }
-const dropOldQr = (m) => { if (m.qr_image) dp.removeFile(path.join(dp.QR_DIR, path.basename(m.qr_image))); };
+const dropOldQr = (m) => files.deleteFile(files.idFromUrl(m.qr_image));
 
 router.get('/payment-methods', requirePermission('settings.manage'), ah(async (_req, res) => {
   res.json(await dp.listMethods());
@@ -69,10 +67,10 @@ router.patch('/payment-methods/:id', requirePermission('settings.manage'), ah(as
 
 router.post('/payment-methods/:id/qr', requirePermission('settings.manage'), qrUpload.single('qr'), ah(async (req, res) => {
   if (!req.file) throw ApiError.unprocessable('Upload the QR code as a JPG, PNG or WebP image.');
-  let m;
-  try { m = await loadMethod(req.params.id); } catch (e) { dp.removeFile(req.file.path); throw e; }
-  await pool.query('UPDATE payment_methods SET qr_image = ? WHERE id = ?', [qrPath(req.file.filename), m.id]);
-  dropOldQr(m);
+  const m = await loadMethod(req.params.id);
+  const id = await files.saveFile('qr', req.file);
+  await pool.query('UPDATE payment_methods SET qr_image = ? WHERE id = ?', [files.fileUrl(id), m.id]);
+  await dropOldQr(m);
   audit(req, 'payment_method.qr', 'payment_method', m.id);
   res.json((await dp.listMethods()).find((x) => x.id === m.id));
 }));
@@ -80,7 +78,7 @@ router.post('/payment-methods/:id/qr', requirePermission('settings.manage'), qrU
 router.delete('/payment-methods/:id/qr', requirePermission('settings.manage'), ah(async (req, res) => {
   const m = await loadMethod(req.params.id);
   await pool.query('UPDATE payment_methods SET qr_image = NULL WHERE id = ?', [m.id]);
-  dropOldQr(m);
+  await dropOldQr(m);
   audit(req, 'payment_method.qr_removed', 'payment_method', m.id);
   res.json({ ok: true });
 }));
@@ -93,7 +91,7 @@ router.get('/audit-logs', requirePermission('audit.view'), ah(async (req, res) =
   const params = [];
   if (req.query.entity) { where.push('a.entity = ?'); params.push(req.query.entity); }
   if (req.query.user_id) { where.push('a.user_id = ?'); params.push(req.query.user_id); }
-  if (req.query.q) { where.push('(a.action LIKE ? OR a.entity_id = ?)'); params.push(`%${req.query.q}%`, req.query.q); }
+  if (req.query.q) { where.push('(a.action ILIKE ? OR a.entity_id = ?)'); params.push(`%${req.query.q}%`, req.query.q); }
   const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM audit_logs a ${w}`, params);
   const [rows] = await pool.query(

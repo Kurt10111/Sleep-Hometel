@@ -1,7 +1,4 @@
 const router = require('express').Router();
-const path = require('path');
-const crypto = require('crypto');
-const multer = require('multer');
 const { z } = require('zod');
 const { pool } = require('../config/db');
 const { ah, parse, ApiError } = require('../utils/http');
@@ -9,15 +6,10 @@ const { authenticate, requirePermission, can } = require('../middleware/auth');
 const { audit } = require('../services/audit');
 const { ACTIVE_STATUSES } = require('../services/bookingService');
 const { isValidDate, addDays, today } = require('../utils/dates');
+const files = require('../services/files');
+const { imageUpload } = require('../utils/imageUpload');
 
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: path.join(__dirname, '..', '..', 'uploads'),
-    filename: (_req, file, cb) => cb(null, `${crypto.randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
-  }),
-  limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => cb(null, /^image\/(jpeg|png|webp)$/.test(file.mimetype)),
-});
+const upload = imageUpload();
 
 /** Shared helper: attach images to a list of rooms */
 async function withImages(rooms) {
@@ -127,8 +119,10 @@ router.delete('/:id', requirePermission('rooms.manage'), ah(async (req, res) => 
 
 /** Add an image by URL (JSON) or file upload (multipart field "image") */
 router.post('/:id/images', requirePermission('rooms.manage'), upload.single('image'), ah(async (req, res) => {
-  let url = req.file ? `/uploads/${req.file.filename}` : null;
-  if (!url) url = parse(z.object({ url: z.string().url().max(500) }), req.body).url;
+  let url = req.file ? null : parse(z.object({ url: z.string().url().max(500) }), req.body).url;
+  const [[room]] = await pool.query('SELECT id FROM rooms WHERE id = ?', [req.params.id]);
+  if (!room) throw ApiError.notFound('Room not found');
+  if (req.file) url = files.fileUrl(await files.saveFile('room', req.file));
   const [[{ n }]] = await pool.query('SELECT COUNT(*) AS n FROM room_images WHERE room_id = ?', [req.params.id]);
   const [r] = await pool.query('INSERT INTO room_images (room_id, url, caption, sort_order) VALUES (?,?,?,?)', [
     req.params.id, url, req.body.caption || null, n,
@@ -138,7 +132,9 @@ router.post('/:id/images', requirePermission('rooms.manage'), upload.single('ima
 }));
 
 router.delete('/:id/images/:imageId', requirePermission('rooms.manage'), ah(async (req, res) => {
+  const [[img]] = await pool.query('SELECT url FROM room_images WHERE id = ? AND room_id = ?', [req.params.imageId, req.params.id]);
   await pool.query('DELETE FROM room_images WHERE id = ? AND room_id = ?', [req.params.imageId, req.params.id]);
+  if (img) await files.deleteFile(files.idFromUrl(img.url));
   audit(req, 'room.image_delete', 'room', req.params.id, { imageId: req.params.imageId });
   res.json({ ok: true });
 }));

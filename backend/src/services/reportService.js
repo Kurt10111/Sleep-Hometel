@@ -65,14 +65,14 @@ async function salesReport(period = 'monthly', anchor) {
   const winEnd = buckets[buckets.length - 1].end > range.end ? buckets[buckets.length - 1].end : range.end;
 
   const [salesByDay] = await pool.query(
-    `SELECT DATE_FORMAT(check_in, '%Y-%m-%d') AS day, SUM(total_amount) AS total, COUNT(*) AS bookings, SUM(nights) AS nights
+    `SELECT to_char(check_in, 'YYYY-MM-DD') AS day, SUM(total_amount) AS total, COUNT(*) AS bookings, SUM(nights) AS nights
        FROM bookings
       WHERE status IN (?) AND check_in >= ? AND check_in < ?
       GROUP BY day`,
     [REVENUE_STATUSES, winStart, winEnd],
   );
   const [expByDay] = await pool.query(
-    `SELECT DATE_FORMAT(expense_date, '%Y-%m-%d') AS day, SUM(amount) AS total
+    `SELECT to_char(expense_date, 'YYYY-MM-DD') AS day, SUM(amount) AS total
        FROM expenses WHERE expense_date >= ? AND expense_date < ? GROUP BY day`,
     [winStart, winEnd],
   );

@@ -1,10 +1,12 @@
 # Deploying Sleep Hometel
 
-The app runs as **one Node server** that serves both the API (`/api`) and the web app, plus a **MySQL 8** database. In production you need:
+> Just testing? The free **Neon + Vercel** setup needs no server: see [DEPLOY-VERCEL.md](DEPLOY-VERCEL.md).
+
+The app runs as **one Node server** that serves both the API (`/api`) and the web app, plus a **PostgreSQL** database. In production you need:
 
 - a server that stays on (a small VPS is enough: 1 CPU, 1–2 GB RAM),
 - a domain name (for example `book.sleephometel.com`), with HTTPS in front,
-- backups of the database and the `uploads/` folder.
+- backups of the database (photos, QR codes and receipts are stored in it).
 
 The home-screen app (Add to Home Screen) only keeps working if the address never changes, so use a real domain, not a temporary tunnel link.
 
@@ -17,7 +19,7 @@ On the server (Ubuntu with Docker installed):
 ```bash
 git clone <your repo> sleep-hometel && cd sleep-hometel
 cp .env.production.example .env
-nano .env        # fill in MYSQL_ROOT_PASSWORD, DB_PASSWORD, JWT_SECRET
+nano .env        # fill in DB_PASSWORD and JWT_SECRET
 docker compose -f docker-compose.prod.yml up -d --build
 ```
 
@@ -31,26 +33,13 @@ The app now listens on `127.0.0.1:4000` on the server. It is not open to the int
 
 ### Load the database
 
-**Moving your current data (rooms, photos, accounts, bookings).** On the PC that runs the system today:
+**Moving your current data (rooms, photos, accounts, bookings) from the old MySQL database.** On the PC that runs the system today, in the `backend` folder, point `DATABASE_URL` at the server's PostgreSQL (for example through an SSH tunnel: `ssh -L 5440:127.0.0.1:5432 you@server` after publishing the db port to 127.0.0.1 on the server) and run:
 
 ```bash
-docker exec bluehaven-mysql mysqldump -uroot -pdevpass --routines --triggers bookease > bookease.sql
+DATABASE_URL="postgresql://hometel:<DB_PASSWORD>@127.0.0.1:5440/bookease" MYSQL_URL="mysql://root:devpass@127.0.0.1:3318/bookease" npm run db:copy-from-mysql
 ```
 
-Copy `bookease.sql` to the server, then:
-
-```bash
-docker compose -f docker-compose.prod.yml exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" bookease' < bookease.sql
-docker compose -f docker-compose.prod.yml exec app npm run db:upgrade
-```
-
-Also copy any photos you uploaded yourself (anything in `backend/uploads/` besides the `sleephometel/` posters):
-
-```bash
-docker compose -f docker-compose.prod.yml cp backend/uploads/. app:/app/backend/uploads/
-```
-
-The accounts keep the passwords they have today.
+It copies every table and moves uploaded images (QR codes, your own room photos, receipts) into the database. The accounts keep the passwords they have today.
 
 **Or start empty:**
 
@@ -104,11 +93,11 @@ Required in `backend/.env`:
 ```
 NODE_ENV=production
 PORT=4000
-DB_HOST=...  DB_PORT=3306  DB_USER=...  DB_PASSWORD=...  DB_NAME=bookease
+DATABASE_URL=postgresql://user:password@host:5432/bookease
 JWT_SECRET=<48 random bytes, hex>
 ```
 
-Keep the process running with `pm2` or a systemd service, and put Caddy or Nginx in front for HTTPS. The `backend/uploads/` folder must be on a persistent disk.
+Keep the process running with `pm2` or a systemd service, and put Caddy or Nginx in front for HTTPS.
 
 ---
 
@@ -125,8 +114,7 @@ Keep the process running with `pm2` or a systemd service, and put Caddy or Nginx
 Run daily on the server (for example from cron):
 
 ```bash
-docker compose -f docker-compose.prod.yml exec -T db sh -c 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --routines --triggers bookease' | gzip > backup-$(date +%F).sql.gz
-docker compose -f docker-compose.prod.yml cp app:/app/backend/uploads ./uploads-backup
+docker compose -f docker-compose.prod.yml exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > backup-$(date +%F).dump
 ```
 
 Keep copies off the server too.

@@ -61,7 +61,7 @@ router.put('/target', requirePermission('commissions.manage'), ah(async (req, re
   const { amount } = parse(z.object({ amount: z.coerce.number().min(0).max(999999999) }), req.body);
   await pool.query(
     `INSERT INTO settings (setting_key, setting_value, updated_by) VALUES ('monthly_target_sales', ?, ?)
-       ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by)`,
+       ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_by = EXCLUDED.updated_by`,
     [String(amount), req.user.id]);
   audit(req, 'target.update', 'settings', 'monthly_target_sales', { amount });
   res.json({ ok: true });
@@ -101,16 +101,16 @@ router.get('/overview', requirePermission('dashboard.view'), ah(async (req, res)
 
   const [[ops]] = await pool.query(
     `SELECT
-       SUM(status IN ('confirmed','pending') AND check_in >= ? AND check_in < ?) AS arrivals_today,
-       SUM(status = 'checked_in' AND check_out >= ? AND check_out < ?) AS departures_today,
-       SUM(status = 'checked_in') AS in_house,
-       SUM(status = 'pending') AS pending
+       COUNT(*) FILTER (WHERE status IN ('confirmed','pending') AND check_in >= ? AND check_in < ?) AS arrivals_today,
+       COUNT(*) FILTER (WHERE status = 'checked_in' AND check_out >= ? AND check_out < ?) AS departures_today,
+       COUNT(*) FILTER (WHERE status = 'checked_in') AS in_house,
+       COUNT(*) FILTER (WHERE status = 'pending') AS pending
      FROM bookings WHERE 1=1 ${scope}`,
     [today, tomorrow, today, tomorrow, ...sp],
   );
   const [[rooms]] = await pool.query(
     `SELECT COUNT(*) AS total,
-            SUM(status = 'available' AND id NOT IN (
+            COUNT(*) FILTER (WHERE status = 'available' AND id NOT IN (
               SELECT room_id FROM bookings WHERE status IN (?) AND check_in < ? AND check_out > ?)) AS free_tonight
        FROM rooms WHERE status <> 'inactive'`,
     [ACTIVE_STATUSES, `${tomorrow} 00:00:00`, `${today} 18:00:00`],

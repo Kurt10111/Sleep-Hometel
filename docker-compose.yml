@@ -1,15 +1,17 @@
-# Optional: a local MySQL 8 for development.
+# Optional: a local PostgreSQL 16 for development.
 #   docker compose up -d
-# Then set DB_PORT=3318 and DB_PASSWORD=devpass in backend/.env
+# Then in backend/.env:  DATABASE_URL=postgresql://postgres:devpass@127.0.0.1:5434/bookease
 services:
-  mysql:
-    image: mysql:8.0
-    container_name: bluehaven-mysql
+  postgres:
+    image: postgres:16-alpine
+    container_name: hometel-pg
     environment:
-      MYSQL_ROOT_PASSWORD: devpass
+      POSTGRES_PASSWORD: devpass
+      POSTGRES_DB: bookease
+      TZ: Asia/Manila
     ports:
-      - "3318:3306"
+      - "5434:5432"
     volumes:
-      - bluehaven-mysql:/var/lib/mysql
+      - hometel-pg:/var/lib/postgresql/data
 volumes:
-  bluehaven-mysql:
+  hometel-pg:

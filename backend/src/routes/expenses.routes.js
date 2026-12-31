@@ -42,7 +42,7 @@ function buildFilters(query) {
   if (isValidDate(query.from)) { where.push('e.expense_date >= ?'); params.push(query.from); }
   if (isValidDate(query.to)) { where.push('e.expense_date <= ?'); params.push(query.to); }
   if (query.q) {
-    where.push('(e.notes LIKE ? OR e.payee LIKE ? OR e.receipt_ref LIKE ? OR e.subcategory LIKE ?)');
+    where.push('(e.notes ILIKE ? OR e.payee ILIKE ? OR e.receipt_ref ILIKE ? OR e.subcategory ILIKE ?)');
     params.push(`%${query.q}%`, `%${query.q}%`, `%${query.q}%`, `%${query.q}%`);
   }
   return { sql: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
@@ -81,7 +81,7 @@ router.get('/summary', ah(async (req, res) => {
     f.params,
   );
   const [byMonth] = await pool.query(
-    `SELECT DATE_FORMAT(e.expense_date, '%Y-%m') AS month, c.code, SUM(e.amount) AS total
+    `SELECT to_char(e.expense_date, 'YYYY-MM') AS month, c.code, SUM(e.amount) AS total
        FROM expenses e JOIN expense_categories c ON c.id = e.category_id ${f.sql}
       GROUP BY month, c.code ORDER BY month`,
     f.params,

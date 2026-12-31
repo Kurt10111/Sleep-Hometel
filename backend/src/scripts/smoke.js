@@ -42,7 +42,7 @@ const login = async (id) => (await call(null, 'POST', '/auth/login', { identifie
 
 async function main() {
   // ---------- clock: database times are the hotel's local time ----------
-  const [[clock]] = await pool.query("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS t");
+  const [[clock]] = await pool.query("SELECT to_char(LOCALTIMESTAMP, 'YYYY-MM-DD HH24:MI:SS') AS t");
   const drift = Math.abs(new Date(clock.t.replace(' ', 'T')) - new Date(d.now().replace(' ', 'T'))) / 60000;
   check('database NOW() is hotel local time (within 2 min)', drift < 2, `db ${clock.t} vs hotel ${d.now()}`);
 
@@ -158,7 +158,7 @@ async function main() {
   check('method needs name and number before switching on (422)', (await call(sa, 'PATCH', `/admin/payment-methods/${mayaM.id}`, { is_active: true })).status === 422);
   check('superadmin switches GCash on', (await call(sa, 'PATCH', `/admin/payment-methods/${gcashM.id}`, { account_name: 'Sleep Hometel', account_number: '09171234567', is_active: true })).body?.is_active === true);
   const qr = await upload(sa, 'POST', `/admin/payment-methods/${gcashM.id}/qr`, {}, ['qr', 'image/png']);
-  check('superadmin uploads the GCash QR code', qr.status === 200 && /^\/uploads\/payment\//.test(qr.body?.qr_image || ''), JSON.stringify(qr.body));
+  check('superadmin uploads the GCash QR code', qr.status === 200 && /^\/uploads\/f\/[a-f0-9]{32}\.png$/.test(qr.body?.qr_image || ''), JSON.stringify(qr.body));
   check('QR code is publicly viewable', (await fetch(`${API}${qr.body?.qr_image}`)).status === 200);
   check('wrong file type for QR rejected (422)', (await upload(sa, 'POST', `/admin/payment-methods/${gcashM.id}/qr`, {}, ['qr', 'text/plain'])).status === 422);
   const info = (await call(null, 'GET', '/public/payment-info')).body;
@@ -194,6 +194,8 @@ async function main() {
   check('receipt image needs sign-in (401)', (await fetch(`${API}/api/bookings/proofs/${proof?.id}/image`)).status === 401);
   check("agent cannot open a receipt for someone else's booking (404)", (await fetch(`${API}/api/bookings/proofs/${proof?.id}/image`, { headers: { Authorization: `Bearer ${agent}` } })).status === 404);
   check('the receipt file name is never sent to the browser', proof && !('image_file' in proof));
+  const [[proofRow]] = await pool.query('SELECT image_file FROM payment_proofs WHERE id = ?', [proof?.id || 0]);
+  check('receipt is not served on the public file route (404)', !!proofRow && (await fetch(`${API}/uploads/f/${proofRow.image_file}`)).status === 404);
   check('agent cannot verify a proof (403)', (await call(agent, 'POST', `/bookings/proofs/${proof?.id}/decision`, { decision: 'verify' })).status === 403);
   check('owner verifies the proof', (await call(owner, 'POST', `/bookings/proofs/${proof?.id}/decision`, { decision: 'verify' })).body?.status === 'verified');
   const afterVerify = (await call(owner, 'GET', `/bookings/${holdId}`)).body;
@@ -323,7 +325,7 @@ async function main() {
   }
 
   {
-    const [[fut]] = await pool.query('SELECT COUNT(*) AS n FROM bookings WHERE created_at > NOW()');
+    const [[fut]] = await pool.query('SELECT COUNT(*) AS n FROM bookings WHERE created_at > LOCALTIMESTAMP');
     check('no booking is stamped as received in the future (newest-first stays true)', fut.n === 0, `${fut.n} rows`);
   }
 
@@ -516,10 +518,8 @@ async function main() {
   const deact = await call(null, 'POST', '/auth/login', { identifier: uname, password: 'TempPass123' });
   check('deactivated user cannot sign in (403)', deact.status === 403);
 
-  // cleanup the test rows (and the receipt files of the test bookings)
-  const [proofFiles] = await pool.query("SELECT pp.image_file FROM payment_proofs pp JOIN bookings b ON b.id = pp.booking_id WHERE b.guest_name = 'Online Guest'");
-  const { PROOF_DIR } = require('../services/downPayment');
-  for (const { image_file: f } of proofFiles) require('fs').rmSync(require('path').join(PROOF_DIR, f), { force: true });
+  // cleanup the test rows (and the receipt images of the test bookings)
+  await pool.query("DELETE FROM stored_files WHERE id IN (SELECT pp.image_file FROM payment_proofs pp JOIN bookings b ON b.id = pp.booking_id WHERE b.guest_name = 'Online Guest')");
   await pool.query("DELETE FROM bookings WHERE guest_name IN ('Smoke Test', 'Guest Inquiry', 'Online Guest')");
   await pool.query("DELETE FROM inquiries WHERE guest_name IN ('Guest Inquiry', 'Asker')");
   await pool.query('DELETE FROM users WHERE id = ?', [nu.body.id]);

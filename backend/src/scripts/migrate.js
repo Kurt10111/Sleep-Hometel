@@ -1,56 +1,30 @@
 /**
- * Applies database/schema.sql (drops and recreates all tables!).
- * Understands the mysql-client `DELIMITER` directive so triggers load correctly.
+ * Fresh install: drops every table, then applies database/schema.sql.
+ * Refuses on a database that already has accounts unless FORCE_WIPE=1.
+ * For an existing database use `npm run db:upgrade` instead (keeps all data).
  */
-const fs = require('fs');
-const path = require('path');
-const mysql = require('mysql2/promise');
-const env = require('../config/env');
-
-function splitSql(sql) {
-  const statements = [];
-  let delimiter = ';';
-  let buf = '';
-  for (const raw of sql.split(/\r?\n/)) {
-    const line = raw.trimEnd();
-    const m = line.trim().match(/^DELIMITER\s+(\S+)/i);
-    if (m) { delimiter = m[1]; continue; }
-    if (!buf && (line.trim().startsWith('--') || !line.trim())) continue;
-    buf += `${raw}\n`;
-    if (line.endsWith(delimiter)) {
-      statements.push(buf.trimEnd().slice(0, -delimiter.length).trim());
-      buf = '';
-    }
-  }
-  if (buf.trim()) statements.push(buf.trim());
-  return statements.filter(Boolean);
-}
+const { pool } = require('../config/db');
+const { TABLES, applySchema } = require('./schema');
 
 async function main() {
-  const file = path.join(__dirname, '..', '..', '..', 'database', 'schema.sql');
-  const sql = fs.readFileSync(file, 'utf8').replace(/\bbookease\b/g, env.db.database);
-  const conn = await mysql.createConnection({ host: env.db.host, port: env.db.port, user: env.db.user, password: env.db.password });
-  // Safety lock: this wipes every table. Refuse on a database that already has accounts unless told explicitly.
-  const [[{ n }]] = await conn.query(
-    'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?', [env.db.database, 'users']);
-  if (Number(n) > 0 && process.env.FORCE_WIPE !== '1') {
-    const [[{ c }]] = await conn.query(`SELECT COUNT(*) AS c FROM \`${env.db.database}\`.users`);
+  const [[{ has }]] = await pool.query("SELECT to_regclass('public.users') IS NOT NULL AS has");
+  if (has && process.env.FORCE_WIPE !== '1') {
+    const [[{ c }]] = await pool.query('SELECT COUNT(*) AS c FROM users');
     if (Number(c) > 0) {
-      await conn.end();
-      console.error(`Refusing to wipe "${env.db.database}": it has ${c} account(s) and its bookings would be lost.`);
+      console.error(`Refusing to wipe this database: it has ${c} account(s) and its bookings would be lost.`);
       console.error('For an existing database use: npm run db:upgrade (keeps all data).');
       console.error('To really erase everything, run again with FORCE_WIPE=1.');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
   }
-  const statements = splitSql(sql);
-  for (const stmt of statements) await conn.query(stmt);
-  await conn.end();
-  console.log(`Schema applied to "${env.db.database}" (${statements.length} statements).`);
+  await pool.raw.query(`DROP TABLE IF EXISTS ${TABLES.join(', ')} CASCADE`);
+  await applySchema(pool.raw);
+  console.log('Schema applied (fresh database).');
 }
 
 if (require.main === module) {
-  main().catch((e) => { console.error('Migration failed:', e.message); process.exit(1); });
+  main().catch((e) => { console.error('Migration failed:', e.message); process.exitCode = 1; }).finally(() => pool.end());
 }
 
-module.exports = { splitSql };
+module.exports = { main };

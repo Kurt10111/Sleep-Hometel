@@ -27,7 +27,7 @@ router.post('/login', loginLimiter, ah(async (req, res) => {
     req.body,
   );
   const [[row]] = await pool.query(
-    'SELECT id, password_hash, is_active FROM users WHERE email = ? OR username = ? LIMIT 1',
+    'SELECT id, password_hash, is_active FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) LIMIT 1',
     [body.identifier.toLowerCase(), body.identifier.toLowerCase()],
   );
   // Same message for unknown user and wrong password, so accounts can't be enumerated

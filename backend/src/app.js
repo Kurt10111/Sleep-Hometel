@@ -39,6 +39,8 @@ app.use(cors({ origin: env.corsOrigins === '*' ? true : env.corsOrigins.split(',
 app.use(express.json({ limit: '1mb' }));
 if (env.nodeEnv !== 'test') app.use(morgan(prod ? 'combined' : 'dev'));
 
+// Room photos and QR codes stored in the database; the folder holds the bundled room posters
+app.get('/uploads/f/:id', require('./utils/http').ah(require('./services/files').servePublic));
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads'), { maxAge: '7d' }));
 
 app.get('/api/health', async (_req, res) => {

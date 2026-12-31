@@ -1,17 +1,14 @@
-const path = require('path');
-const crypto = require('crypto');
 const multer = require('multer');
+const { EXT } = require('../services/files');
 
-const EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+/** Hosts like Vercel refuse request bodies over 4.5 MB; the web app shrinks photos well below this first. */
+const MAX_BYTES = 4 * 1024 * 1024;
 
-/** JPG/PNG/WebP up to 5 MB, saved under `dir` with a random name (the guest's file name is never used). */
-const imageUpload = (dir) => multer({
-  storage: multer.diskStorage({
-    destination: dir,
-    filename: (_req, file, cb) => cb(null, `${crypto.randomUUID()}${EXT[file.mimetype] || '.img'}`),
-  }),
-  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+/** One JPG/PNG/WebP up to 4 MB, held in memory (req.file.buffer) so it can be stored in the database. */
+const imageUpload = () => multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_BYTES, files: 1 },
   fileFilter: (_req, file, cb) => cb(null, !!EXT[file.mimetype]),
 });
 
-module.exports = { imageUpload };
+module.exports = { imageUpload, MAX_BYTES };

@@ -2,16 +2,10 @@
  * Online down payment: how much a guest pays up front, the methods they can pay with,
  * and the receipts (proofs) staff verify before the money counts as paid.
  */
-const fs = require('fs');
-const path = require('path');
 const { pool } = require('../config/db');
 const { ApiError } = require('../utils/http');
 const { recordPayment } = require('./bookingService');
 
-/** Receipts hold names and account numbers: kept outside the public uploads folder. */
-const PROOF_DIR = path.join(__dirname, '..', '..', 'private', 'proofs');
-/** QR codes are meant for guests, so they live in the public uploads folder. */
-const QR_DIR = path.join(__dirname, '..', '..', 'uploads', 'payment');
 const DEFAULT_PERCENT = 50;
 
 const percentOf = (p) => {
@@ -89,10 +83,8 @@ async function decideProof(proofId, decision, actor) {
   }
 }
 
-const ensureDirs = () => { fs.mkdirSync(PROOF_DIR, { recursive: true }); fs.mkdirSync(QR_DIR, { recursive: true }); };
-const removeFile = (file) => { if (file) { try { fs.rmSync(file, { force: true }); } catch { /* already gone */ } } };
 
 module.exports = {
-  PROOF_DIR, QR_DIR, DEFAULT_PERCENT,
-  dpAmount, normalizeRef, validRef, getDpPercent, listMethods, assertRefUnused, proofsFor, decideProof, ensureDirs, removeFile,
+  DEFAULT_PERCENT,
+  dpAmount, normalizeRef, validRef, getDpPercent, listMethods, assertRefUnused, proofsFor, decideProof,
 };

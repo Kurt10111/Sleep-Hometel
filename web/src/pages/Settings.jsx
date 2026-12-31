@@ -3,6 +3,7 @@ import { api, assetUrl } from '../api';
 import { BadgePercent, QrCode, Wallet } from 'lucide-react';
 import { Badge, ErrorAlert, Field, Loading, useAsync, useToast } from '../components/ui';
 import { money } from '../format';
+import { shrinkImage } from '../shrinkImage';
 
 /** Every permission the API checks, grouped for the matrix. */
 const PERMISSIONS = {
@@ -233,9 +234,11 @@ function MethodCard({ m, onChanged }) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const form = new FormData();
-    form.append('qr', file);
-    call(() => api(`/admin/payment-methods/${m.id}/qr`, { method: 'POST', form }), `${m.label} QR code updated`);
+    call(async () => {
+      const form = new FormData();
+      form.append('qr', await shrinkImage(file));
+      return api(`/admin/payment-methods/${m.id}/qr`, { method: 'POST', form });
+    }, `${m.label} QR code updated`);
   };
   const removeQr = () => { if (window.confirm(`Remove the ${m.label} QR code?`)) call(() => api(`/admin/payment-methods/${m.id}/qr`, { method: 'DELETE' }), 'QR code removed'); };
 

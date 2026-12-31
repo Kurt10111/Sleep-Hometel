@@ -12,6 +12,7 @@ import { ContactList, roomLabel, useGuestSettings } from '../components/GuestInf
 import { PhoneInput } from '../components/PhoneInput';
 import { ErrorAlert, Field, Modal } from '../components/ui';
 import { readReference } from '../ocr';
+import { shrinkImage, UPLOAD_LIMIT } from '../shrinkImage';
 
 /** Down payment due now (mirrors the server: percent of the total, rounded up to the peso). */
 const dpOf = (total, pct) => Math.min(total, Math.ceil(total * (Number(pct) || 50) / 100));
@@ -853,9 +854,12 @@ function PaymentBox({ methods, dp, pay, setPay }) {
     e.target.value = '';
     if (!file) return;
     if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { setPay((p) => ({ ...p, note: 'Please upload a JPG, PNG or WebP image of your receipt.' })); return; }
-    if (file.size > 5 * 1024 * 1024) { setPay((p) => ({ ...p, note: 'That image is too big. Please use one under 5 MB.' })); return; }
     const id = ++run.current;
-    setPay((p) => { if (p.preview) URL.revokeObjectURL(p.preview); return { ...p, file, preview: URL.createObjectURL(file), reading: true, progress: 0, ref: '', sure: false, note: '' }; });
+    // The smaller copy is what gets uploaded; the reference number is read from the full-size original
+    const upload = await shrinkImage(file);
+    if (id !== run.current) return;
+    if (upload.size > UPLOAD_LIMIT) { setPay((p) => ({ ...p, note: 'That image is too big. Please use a screenshot under 4 MB.' })); return; }
+    setPay((p) => { if (p.preview) URL.revokeObjectURL(p.preview); return { ...p, file: upload, preview: URL.createObjectURL(file), reading: true, progress: 0, ref: '', sure: false, note: '' }; });
     try {
       const found = await readReference(file, (n) => { if (id === run.current) setPay((p) => ({ ...p, progress: n })); });
       if (id !== run.current) return;
