@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, Link } from 'react-router-dom';
-import { ExternalLink, Hotel, LogOut, Menu } from 'lucide-react';
+import { ExternalLink, Hotel, KeyRound, LogOut, Menu } from 'lucide-react';
 import { useAuth } from '../auth';
 import { api } from '../api';
 import { NAV } from '../App';
+import ChangePassword from './ChangePassword';
 
 export default function Layout() {
   const { user, can, logout } = useAuth();
   const [open, setOpen] = useState(false);
+  const [pw, setPw] = useState(false);
   const location = useLocation();
   const visible = NAV.filter((n) => n.section || can(...n.perms));
   // Drop section labels that have no visible items under them
@@ -49,11 +51,15 @@ export default function Layout() {
             <div style={{ color: '#fff', fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.full_name}</div>
             <div style={{ fontSize: 12 }}>{user.role_label}</div>
           </div>
+          <button className="btn btn-ghost icon-btn" style={{ color: '#c5cbe0' }} onClick={() => { setOpen(false); setPw(true); }} title="Change my password" aria-label="Change my password">
+            <KeyRound size={17} />
+          </button>
           <button className="btn btn-ghost icon-btn" style={{ color: '#c5cbe0' }} onClick={logout} title="Sign out" aria-label="Sign out">
             <LogOut size={17} />
           </button>
         </div>
       </aside>
+      {pw && <ChangePassword onClose={() => setPw(false)} />}
       {open && <div className="backdrop" style={{ zIndex: 30 }} onClick={() => setOpen(false)} />}
       <div className="main">
         <header className="topbar">

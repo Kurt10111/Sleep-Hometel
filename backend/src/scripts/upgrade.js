@@ -174,6 +174,60 @@ const STEPS = [
       INDEX idx_ext_status (status, booking_id)
     ) ENGINE=InnoDB`],
   },
+  {
+    name: 'roles.owner_users',
+    check: `SELECT COALESCE((SELECT JSON_CONTAINS(permissions, '"users.manage"') FROM roles WHERE name = 'owner'), 1) AS n`,
+    sql: [`UPDATE roles SET permissions = JSON_ARRAY_APPEND(permissions, '$', 'users.manage')
+        WHERE name = 'owner' AND NOT JSON_CONTAINS(permissions, '"users.manage"')`],
+  },
+  {
+    name: 'payments.maya',
+    check: "SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments' AND COLUMN_NAME = 'method' AND COLUMN_TYPE LIKE '%maya%'",
+    sql: ["ALTER TABLE payments MODIFY method ENUM('cash','gcash','maya','bank_transfer','card','other') NOT NULL DEFAULT 'cash'"],
+  },
+  {
+    name: 'payment_methods',
+    check: "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_methods'",
+    sql: [`CREATE TABLE payment_methods (
+  id             TINYINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  code           VARCHAR(32)  NOT NULL UNIQUE,     -- gcash | maya | bank_transfer
+  label          VARCHAR(60)  NOT NULL,
+  account_name   VARCHAR(120) NULL,
+  account_number VARCHAR(60)  NULL,
+  bank_name      VARCHAR(80)  NULL,
+  qr_image       VARCHAR(255) NULL,                -- public /uploads/payment/... path
+  is_active      TINYINT(1)   NOT NULL DEFAULT 0,  -- shown to guests only when on
+  sort_order     TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  updated_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB`, "INSERT INTO payment_methods (code, label, sort_order) VALUES  ('gcash', 'GCash', 1), ('maya', 'Maya', 2), ('bank_transfer', 'Bank transfer', 3)"],
+  },
+  {
+    name: 'payment_proofs',
+    check: "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_proofs'",
+    sql: [`CREATE TABLE payment_proofs (
+  id            INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  booking_id    INT UNSIGNED NOT NULL,
+  method_code   VARCHAR(32)  NOT NULL,
+  amount        DECIMAL(12,2) NOT NULL,            -- the DP the guest was asked to pay
+  reference_no  VARCHAR(80)  NOT NULL,             -- normalised: uppercase, no spaces
+  image_file    VARCHAR(255) NOT NULL,             -- file name in backend/private/proofs (never public)
+  status        ENUM('pending','verified','rejected') NOT NULL DEFAULT 'pending',
+  payment_id    INT UNSIGNED NULL,
+  decided_by    INT UNSIGNED NULL,
+  decided_at    DATETIME NULL,
+  created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_proofs_booking FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE,
+  CONSTRAINT fk_proofs_payment FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE SET NULL,
+  CONSTRAINT fk_proofs_decided FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL,
+  INDEX idx_proofs_ref (reference_no),
+  INDEX idx_proofs_status (status, booking_id)
+) ENGINE=InnoDB`],
+  },
+  {
+    name: 'settings.dp_percent',
+    check: "SELECT COUNT(*) AS n FROM settings WHERE setting_key = 'dp_percent'",
+    sql: ["INSERT INTO settings (setting_key, setting_value) VALUES ('dp_percent', '50')"],
+  },
 ];
 
 async function main() {

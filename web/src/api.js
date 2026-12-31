@@ -52,3 +52,13 @@ export async function api(path, { method = 'GET', body, query, form } = {}) {
 
 /** Turn an image path from the API into a usable URL. */
 export const assetUrl = (u) => (!u ? '' : /^https?:\/\//.test(u) ? u : `${BASE}${u}`);
+
+/** Fetch a signed-in-only file (e.g. a guest's receipt) and return a temporary object URL for <img>. */
+export async function apiBlobUrl(path) {
+  const headers = {};
+  const token = tokenStore.get();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${BASE}/api${path}`, { headers });
+  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+  return URL.createObjectURL(await res.blob());
+}

@@ -19,6 +19,8 @@ DROP TABLE IF EXISTS expenses;
 DROP TABLE IF EXISTS expense_categories;
 DROP TABLE IF EXISTS rate_rules;
 DROP TABLE IF EXISTS booking_extensions;
+DROP TABLE IF EXISTS payment_proofs;
+DROP TABLE IF EXISTS payment_methods;
 DROP TABLE IF EXISTS payments;
 DROP TABLE IF EXISTS bookings;
 DROP TABLE IF EXISTS room_images;
@@ -204,7 +206,7 @@ CREATE TABLE payments (
   id           INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   booking_id   INT UNSIGNED NOT NULL,
   amount       DECIMAL(12,2) NOT NULL,               -- negative = refund
-  method       ENUM('cash','gcash','bank_transfer','card','other') NOT NULL DEFAULT 'cash',
+  method       ENUM('cash','gcash','maya','bank_transfer','card','other') NOT NULL DEFAULT 'cash',
   kind         ENUM('down_payment','balance','full','refund') NOT NULL DEFAULT 'down_payment',
   reference_no VARCHAR(80) NULL,
   paid_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -213,6 +215,39 @@ CREATE TABLE payments (
   CONSTRAINT fk_payments_received FOREIGN KEY (received_by) REFERENCES users(id) ON DELETE SET NULL,
   INDEX idx_payments_booking (booking_id),
   INDEX idx_payments_paid_at (paid_at)
+) ENGINE=InnoDB;
+
+-- Online down payment: methods the superadmin turns on, and the receipts guests upload
+CREATE TABLE payment_methods (
+  id             TINYINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  code           VARCHAR(32)  NOT NULL UNIQUE,     -- gcash | maya | bank_transfer
+  label          VARCHAR(60)  NOT NULL,
+  account_name   VARCHAR(120) NULL,
+  account_number VARCHAR(60)  NULL,
+  bank_name      VARCHAR(80)  NULL,
+  qr_image       VARCHAR(255) NULL,                -- public /uploads/payment/... path
+  is_active      TINYINT(1)   NOT NULL DEFAULT 0,  -- shown to guests only when on
+  sort_order     TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  updated_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE payment_proofs (
+  id            INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  booking_id    INT UNSIGNED NOT NULL,
+  method_code   VARCHAR(32)  NOT NULL,
+  amount        DECIMAL(12,2) NOT NULL,            -- the DP the guest was asked to pay
+  reference_no  VARCHAR(80)  NOT NULL,             -- normalised: uppercase, no spaces
+  image_file    VARCHAR(255) NOT NULL,             -- file name in backend/private/proofs (never public)
+  status        ENUM('pending','verified','rejected') NOT NULL DEFAULT 'pending',
+  payment_id    INT UNSIGNED NULL,
+  decided_by    INT UNSIGNED NULL,
+  decided_at    DATETIME NULL,
+  created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_proofs_booking FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE,
+  CONSTRAINT fk_proofs_payment FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE SET NULL,
+  CONSTRAINT fk_proofs_decided FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL,
+  INDEX idx_proofs_ref (reference_no),
+  INDEX idx_proofs_status (status, booking_id)
 ) ENGINE=InnoDB;
 
 -- ---------------------------------------------------------------------
@@ -359,7 +394,7 @@ INSERT INTO roles (name, label, permissions) VALUES
  ('superadmin', 'Superadmin', JSON_ARRAY('*')),
  ('owner', 'Owner', JSON_ARRAY(
     'dashboard.view','reports.view','bookings.view_all','bookings.create','bookings.update','bookings.approve','bookings.cancel',
-    'rooms.view','rooms.manage','expenses.view','expenses.manage','inquiries.manage','users.view','payments.record','commissions.manage',
+    'rooms.view','rooms.manage','expenses.view','expenses.manage','inquiries.manage','users.view','users.manage','payments.record','commissions.manage',
     'rates.request','rates.approve')),
  ('admin', 'Admin', JSON_ARRAY(
     'dashboard.view','bookings.view_all','expenses.view','expenses.manage','reports.view','rates.request')),
@@ -393,4 +428,8 @@ INSERT INTO settings (setting_key, setting_value) VALUES
  ('long_stay_discount_percent', '10'),
  ('min_nights', '0'),
  ('long_stay_min_nights', '3'),
- ('monthly_target_sales', '210000');
+ ('monthly_target_sales', '210000'),
+ ('dp_percent', '50');
+
+INSERT INTO payment_methods (code, label, sort_order) VALUES
+ ('gcash', 'GCash', 1), ('maya', 'Maya', 2), ('bank_transfer', 'Bank transfer', 3);

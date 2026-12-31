@@ -14,6 +14,20 @@ const roleIdByName = async (name) => {
   return r.id;
 };
 
+/**
+ * Owners manage staff accounts, but superadmin accounts stay out of their reach:
+ * only a superadmin may edit, reset, deactivate or create a superadmin.
+ */
+async function guardTarget(req, id) {
+  const [[t]] = await pool.query('SELECT r.name AS role FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ?', [id]);
+  if (!t) throw ApiError.notFound('User not found');
+  if (t.role === 'superadmin' && req.user.role !== 'superadmin') throw ApiError.forbidden('Only a superadmin can change a superadmin account.');
+  return t;
+}
+const guardRole = (req, role) => {
+  if (role === 'superadmin' && req.user.role !== 'superadmin') throw ApiError.forbidden('Only a superadmin can give the superadmin role.');
+};
+
 /** Agents list for booking forms (any staff who can see all bookings) */
 router.get('/agents', requirePermission('bookings.view_all'), ah(async (_req, res) => {
   const [rows] = await pool.query(
@@ -72,7 +86,7 @@ const userSchema = z.object({
 
 router.post('/', requirePermission('users.manage'), ah(async (req, res) => {
   const body = parse(userSchema, req.body);
-  if (body.role === 'superadmin' && req.user.role !== 'superadmin') throw ApiError.forbidden();
+  guardRole(req, body.role);
   const [r] = await pool.query(
     `INSERT INTO users (role_id, full_name, username, email, phone, password_hash, commission_rate, created_by)
      VALUES (?,?,?,?,?,?,?,?)`,
@@ -86,6 +100,8 @@ router.post('/', requirePermission('users.manage'), ah(async (req, res) => {
 router.patch('/:id', requirePermission('users.manage'), ah(async (req, res) => {
   const body = parse(userSchema.omit({ password: true }).partial(), req.body);
   const id = Number(req.params.id);
+  await guardTarget(req, id);
+  guardRole(req, body.role);
   const sets = [];
   const params = [];
   for (const k of ['full_name', 'username', 'email', 'phone', 'commission_rate']) {
@@ -107,6 +123,7 @@ router.patch('/:id/status', requirePermission('users.manage'), ah(async (req, re
   const { is_active } = parse(z.object({ is_active: z.boolean() }), req.body);
   const id = Number(req.params.id);
   if (id === req.user.id) throw ApiError.conflict('You cannot deactivate your own account.');
+  await guardTarget(req, id);
   const [r] = await pool.query('UPDATE users SET is_active = ? WHERE id = ?', [is_active ? 1 : 0, id]);
   if (!r.affectedRows) throw ApiError.notFound('User not found');
   audit(req, is_active ? 'user.activate' : 'user.deactivate', 'user', id);
@@ -115,6 +132,7 @@ router.patch('/:id/status', requirePermission('users.manage'), ah(async (req, re
 
 router.post('/:id/reset-password', requirePermission('users.manage'), ah(async (req, res) => {
   const { password } = parse(z.object({ password: z.string().min(8, 'Use at least 8 characters') }), req.body);
+  await guardTarget(req, req.params.id);
   const [r] = await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [await bcrypt.hash(password, 10), req.params.id]);
   if (!r.affectedRows) throw ApiError.notFound('User not found');
   audit(req, 'user.reset_password', 'user', req.params.id);

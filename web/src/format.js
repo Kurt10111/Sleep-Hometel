@@ -89,7 +89,7 @@ export const PAYMENT = {
   refunded: { label: 'Refunded', tone: 'gray' },
 };
 export const SOURCES = { walk_in: 'Walk-in', agent: 'Agent', inquiry: 'Inquiry', phone: 'Phone', online: 'Online', other: 'Other' };
-export const METHODS = { cash: 'Cash', gcash: 'GCash', bank_transfer: 'Bank transfer', card: 'Card', check: 'Check', other: 'Other' };
+export const METHODS = { cash: 'Cash', gcash: 'GCash', maya: 'Maya', bank_transfer: 'Bank transfer', card: 'Card', check: 'Check', other: 'Other' };
 export const EXPENSE_CATS = {
   general: { label: 'General', color: '#1b2a6b', subs: ['Laundry', 'Metro', 'Door accessories', 'Cleaning supplies'] },
   food: { label: 'Food', color: '#b8860b', subs: ['Snack', 'Lunch', 'Water'] },

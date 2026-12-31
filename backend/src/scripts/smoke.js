@@ -24,9 +24,28 @@ async function call(token, method, path, body) {
   });
   return { status: res.status, body: await res.json().catch(() => null) };
 }
+// 1x1 PNG: stands in for a receipt / QR photo
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+/** multipart request; `file` = [field, mimetype] attaches the PNG */
+async function upload(token, method, path, fields = {}, file = null) {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) if (v !== undefined && v !== null) fd.append(k, String(v));
+  if (file) fd.append(file[0], new Blob([PNG], { type: file[1] || 'image/png' }), 'receipt.png');
+  const res = await fetch(`${API}/api${path}`, { method, headers: token ? { Authorization: `Bearer ${token}` } : {}, body: fd });
+  return { status: res.status, body: await res.json().catch(() => null), type: res.headers.get('content-type') };
+}
+let refSeq = 0;
+const freshRef = () => `1012${String(Date.now()).slice(-6)}${String(++refSeq).padStart(3, '0')}`;
+const guestBook = (fields, withProof = true) => upload(null, 'POST', '/public/bookings',
+  { method_code: 'gcash', reference_no: freshRef(), ...fields }, withProof ? ['proof', 'image/png'] : null);
 const login = async (id) => (await call(null, 'POST', '/auth/login', { identifier: id, password: PASSWORD })).body?.token;
 
 async function main() {
+  // ---------- clock: database times are the hotel's local time ----------
+  const [[clock]] = await pool.query("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS t");
+  const drift = Math.abs(new Date(clock.t.replace(' ', 'T')) - new Date(d.now().replace(' ', 'T'))) / 60000;
+  check('database NOW() is hotel local time (within 2 min)', drift < 2, `db ${clock.t} vs hotel ${d.now()}`);
+
   // ---------- auth ----------
   const bad = await call(null, 'POST', '/auth/login', { identifier: 'owner', password: 'nope' });
   check('wrong password rejected (401)', bad.status === 401);
@@ -42,6 +61,26 @@ async function main() {
   check('owner can view users', (await call(owner, 'GET', '/users')).status === 200);
   check('owner cannot open audit log (403)', (await call(owner, 'GET', '/admin/audit-logs')).status === 403);
   check('superadmin can open audit log', (await call(sa, 'GET', '/admin/audit-logs')).status === 200);
+
+  // ---------- accounts: owner manages staff, never superadmins; everyone changes their own password ----------
+  const acct = `smk${Date.now().toString(36)}`;
+  const newUser = (role, suffix = '') => ({ full_name: 'Smoke Account', username: acct + suffix, email: `${acct}${suffix}@test.local`, role, password: 'FirstPass1!' });
+  const made = await call(owner, 'POST', '/users', newUser('agent'));
+  check('owner creates an agent account (201)', made.status === 201, JSON.stringify(made.body));
+  check('owner creates an admin account (201)', (await call(owner, 'POST', '/users', newUser('admin', 'a'))).status === 201);
+  check('owner cannot create a superadmin (403)', (await call(owner, 'POST', '/users', newUser('superadmin', 's'))).status === 403);
+  const saId = (await call(sa, 'GET', '/auth/me')).body?.user?.id;
+  check('owner cannot reset a superadmin password (403)', (await call(owner, 'POST', `/users/${saId}/reset-password`, { password: 'Whatever123' })).status === 403);
+  check('owner cannot deactivate a superadmin (403)', (await call(owner, 'PATCH', `/users/${saId}/status`, { is_active: false })).status === 403);
+  check('owner cannot edit a superadmin (403)', (await call(owner, 'PATCH', `/users/${saId}`, { full_name: 'Changed Name' })).status === 403);
+  check('owner cannot promote to superadmin (403)', (await call(owner, 'PATCH', `/users/${made.body?.id}`, { role: 'superadmin' })).status === 403);
+  check('owner resets the new agent password', (await call(owner, 'POST', `/users/${made.body?.id}/reset-password`, { password: 'SecondPass2!' })).status === 200);
+  const fresh = (await call(null, 'POST', '/auth/login', { identifier: acct, password: 'SecondPass2!' })).body?.token;
+  check('new agent signs in with the reset password', !!fresh);
+  check('change own password needs the current one (422)', (await call(fresh, 'POST', '/auth/change-password', { current_password: 'wrong-one', new_password: 'ThirdPass3!' })).status === 422);
+  check('agent changes own password', (await call(fresh, 'POST', '/auth/change-password', { current_password: 'SecondPass2!', new_password: 'ThirdPass3!' })).status === 200);
+  check('old password no longer works (401)', (await call(null, 'POST', '/auth/login', { identifier: acct, password: 'SecondPass2!' })).status === 401);
+  check('owner deactivates the agent', (await call(owner, 'PATCH', `/users/${made.body?.id}/status`, { is_active: false })).status === 200);
   const ownList = await call(agent, 'GET', '/bookings?limit=200');
   const me = (await call(agent, 'GET', '/auth/me')).body.user;
   check('agent only sees own bookings', ownList.body.data.every((b) => b.booked_by_user_id === me.id || b.agent_id === me.id));
@@ -110,12 +149,82 @@ async function main() {
   const srch = await call(null, 'GET', `/public/search?stay_type=22h&date=${base}&nights=1&guests=1`);
   check('public search flags the booked room unavailable', srch.status === 200 && srch.body.rooms.find((r) => r.id === room.id)?.available === false, JSON.stringify(srch.body).slice(0, 200));
   const guestReq = { room_id: room.id, guest_name: 'Online Guest', guest_phone: '09170000000', stay_type: '22h', nights: 1, guests: 1 };
-  const clash = await call(null, 'POST', '/public/bookings', { ...guestReq, date: base });
+
+  // ---------- online down payment: methods (superadmin) ----------
+  const [gcashM, mayaM] = (await call(sa, 'GET', '/admin/payment-methods')).body || [];
+  check('superadmin lists payment methods (GCash, Maya, Bank)', gcashM?.code === 'gcash' && mayaM?.code === 'maya');
+  check('owner cannot change payment methods (403)', (await call(owner, 'PATCH', `/admin/payment-methods/${gcashM.id}`, { is_active: true })).status === 403);
+  await call(sa, 'PATCH', `/admin/payment-methods/${mayaM.id}`, { account_name: null, account_number: null, is_active: false });
+  check('method needs name and number before switching on (422)', (await call(sa, 'PATCH', `/admin/payment-methods/${mayaM.id}`, { is_active: true })).status === 422);
+  check('superadmin switches GCash on', (await call(sa, 'PATCH', `/admin/payment-methods/${gcashM.id}`, { account_name: 'Sleep Hometel', account_number: '09171234567', is_active: true })).body?.is_active === true);
+  const qr = await upload(sa, 'POST', `/admin/payment-methods/${gcashM.id}/qr`, {}, ['qr', 'image/png']);
+  check('superadmin uploads the GCash QR code', qr.status === 200 && /^\/uploads\/payment\//.test(qr.body?.qr_image || ''), JSON.stringify(qr.body));
+  check('QR code is publicly viewable', (await fetch(`${API}${qr.body?.qr_image}`)).status === 200);
+  check('wrong file type for QR rejected (422)', (await upload(sa, 'POST', `/admin/payment-methods/${gcashM.id}/qr`, {}, ['qr', 'text/plain'])).status === 422);
+  const info = (await call(null, 'GET', '/public/payment-info')).body;
+  check('guests see only switched-on methods and the DP percent', info?.dp_percent === 50 && info.methods.length === 1 && info.methods[0].code === 'gcash' && !!info.methods[0].qr_image, JSON.stringify(info));
+
+  const clash = await guestBook({ ...guestReq, date: base });
   check('public booking for a taken night rejected (409)', clash.status === 409);
   const holdDate = d.addDays(base, 30);
-  const hold = await call(null, 'POST', '/public/bookings', { ...guestReq, date: holdDate });
+  const holdRef = freshRef();
+  const hold = await guestBook({ ...guestReq, date: holdDate, reference_no: `${holdRef.slice(0, 4)} ${holdRef.slice(4, 7)} ${holdRef.slice(7)}` });
   check('public booking request holds the room as pending (201)', hold.status === 201, JSON.stringify(hold.body));
+  check('booking reply shows the 50% DP and the balance', hold.body?.dp_amount === Math.ceil(hold.body?.total_amount / 2) && hold.body?.balance === hold.body?.total_amount - hold.body?.dp_amount, JSON.stringify(hold.body));
+  check('reference no. stored without spaces', hold.body?.payment_reference === holdRef);
+
+  // ---------- online down payment: guest rules ----------
+  const dpDate = d.addDays(base, 34);
+  check('booking without a receipt rejected (422)', (await guestBook({ ...guestReq, date: dpDate }, false)).status === 422);
+  check('booking with a switched-off method rejected (422)', (await guestBook({ ...guestReq, date: dpDate, method_code: 'maya' })).status === 422);
+  check('booking with an unreadable reference rejected (422)', (await guestBook({ ...guestReq, date: dpDate, reference_no: 'ABC' })).status === 422);
+  const dup = await guestBook({ ...guestReq, date: dpDate, reference_no: holdRef });
+  check('the same receipt reference cannot be used twice (409)', dup.status === 409, JSON.stringify(dup.body));
+  check('a refused booking does not hold the room', (await call(null, 'GET', `/public/search?stay_type=22h&date=${dpDate}&nights=1&guests=1`)).body?.rooms?.find((r) => r.id === room.id)?.available === true);
+
+  // ---------- online down payment: staff check the proof ----------
+  const holdId = (await call(owner, 'GET', `/bookings?q=${hold.body?.reference}`)).body?.data?.[0]?.id;
+  const listed = (await call(owner, 'GET', `/bookings?q=${hold.body?.reference}`)).body?.data?.[0];
+  check('bookings list flags the proof waiting for checking', Number(listed?.proofs_pending) === 1);
+  const detail = (await call(owner, 'GET', `/bookings/${holdId}`)).body;
+  const proof = detail?.proofs?.[0];
+  check('booking details include the pending proof', proof?.status === 'pending' && proof?.reference_no === holdRef && Number(proof?.amount) === hold.body?.dp_amount, JSON.stringify(detail?.proofs));
+  const img = await fetch(`${API}/api/bookings/proofs/${proof?.id}/image`, { headers: { Authorization: `Bearer ${owner}` } });
+  check('owner can open the receipt image', img.status === 200 && /image\/png/.test(img.headers.get('content-type') || ''));
+  check('receipt image needs sign-in (401)', (await fetch(`${API}/api/bookings/proofs/${proof?.id}/image`)).status === 401);
+  check("agent cannot open a receipt for someone else's booking (404)", (await fetch(`${API}/api/bookings/proofs/${proof?.id}/image`, { headers: { Authorization: `Bearer ${agent}` } })).status === 404);
+  check('the receipt file name is never sent to the browser', proof && !('image_file' in proof));
+  check('agent cannot verify a proof (403)', (await call(agent, 'POST', `/bookings/proofs/${proof?.id}/decision`, { decision: 'verify' })).status === 403);
+  check('owner verifies the proof', (await call(owner, 'POST', `/bookings/proofs/${proof?.id}/decision`, { decision: 'verify' })).body?.status === 'verified');
+  const afterVerify = (await call(owner, 'GET', `/bookings/${holdId}`)).body;
+  check('verified DP is recorded as a down payment with the reference', afterVerify?.payments?.some((p) => p.kind === 'down_payment' && p.reference_no === holdRef && p.method === 'gcash' && Number(p.amount) === hold.body?.dp_amount)
+    && Number(afterVerify?.amount_paid) === hold.body?.dp_amount && afterVerify?.payment_status === 'partial', JSON.stringify(afterVerify?.payments));
+  check('a proof cannot be verified twice (409)', (await call(owner, 'POST', `/bookings/proofs/${proof?.id}/decision`, { decision: 'verify' })).status === 409);
+  const second = await guestBook({ ...guestReq, date: dpDate });
+  const secondId = (await call(owner, 'GET', `/bookings?q=${second.body?.reference}`)).body?.data?.[0]?.id;
+  const secondProof = (await call(owner, 'GET', `/bookings/${secondId}`)).body?.proofs?.[0];
+  check('owner rejects a proof', (await call(owner, 'POST', `/bookings/proofs/${secondProof?.id}/decision`, { decision: 'reject' })).body?.status === 'rejected');
+  check('rejected proof records no payment', Number((await call(owner, 'GET', `/bookings/${secondId}`)).body?.amount_paid) === 0);
+  await call(owner, 'POST', `/bookings/${secondId}/status`, { status: 'cancelled' });
+
+  // All methods off: online booking pauses
+  await call(sa, 'PATCH', `/admin/payment-methods/${gcashM.id}`, { is_active: false });
+  const paused = await guestBook({ ...guestReq, date: dpDate });
+  check('with every method off, online booking pauses (422)', paused.status === 422 && /isn't available/.test(paused.body?.error || ''), JSON.stringify(paused.body));
+  check('payment info shows no methods', (await call(null, 'GET', '/public/payment-info')).body?.methods?.length === 0);
+  await call(sa, 'DELETE', `/admin/payment-methods/${gcashM.id}/qr`);
   check('staff cannot book over a guest hold (409)', (await mk(owner, holdDate, d.addDays(holdDate, 1))).status === 409);
+  check('public search marks a confirmed room as booked', srch.body?.rooms?.find((r) => r.id === room.id)?.hold === 'booked');
+  const heldSrch = await call(null, 'GET', `/public/search?stay_type=22h&date=${holdDate}&nights=1&guests=1`);
+  const heldRoom = heldSrch.body?.rooms?.find((r) => r.id === room.id);
+  check('public search marks a room held for approval as pending', heldRoom?.available === false && heldRoom?.hold === 'pending', JSON.stringify(heldRoom || heldSrch.body).slice(0, 200));
+
+  const phoneDate = d.addDays(base, 33);
+  // Guest-side number rule: covered by test/phone.test.js (the public limiter allows only 10 requests a run).
+  check('staff booking with a bad number refused (422)', (await mk(owner, phoneDate, d.addDays(phoneDate, 1), { guest_phone: '12345' })).status === 422);
+  const ph639 = await mk(owner, phoneDate, d.addDays(phoneDate, 1), { guest_phone: '63 917-000-0000' });
+  check('staff booking with a 639 number saved as digits', ph639.status === 201 && ph639.body?.guest_phone === '639170000000', JSON.stringify(ph639.body).slice(0, 200));
+  check('staff booking without a number still allowed', (await call(owner, 'PATCH', `/bookings/${ph639.body?.id}`, { guest_phone: '' })).status === 200);
 
   const noDate = await call(null, 'POST', '/public/inquiries', { guest_name: 'Asker', guest_phone: '09170000000', notes: 'Do you allow pets?' });
   check('public question without dates accepted (201)', noDate.status === 201, JSON.stringify(noDate.body));
@@ -407,7 +516,10 @@ async function main() {
   const deact = await call(null, 'POST', '/auth/login', { identifier: uname, password: 'TempPass123' });
   check('deactivated user cannot sign in (403)', deact.status === 403);
 
-  // cleanup the test rows
+  // cleanup the test rows (and the receipt files of the test bookings)
+  const [proofFiles] = await pool.query("SELECT pp.image_file FROM payment_proofs pp JOIN bookings b ON b.id = pp.booking_id WHERE b.guest_name = 'Online Guest'");
+  const { PROOF_DIR } = require('../services/downPayment');
+  for (const { image_file: f } of proofFiles) require('fs').rmSync(require('path').join(PROOF_DIR, f), { force: true });
   await pool.query("DELETE FROM bookings WHERE guest_name IN ('Smoke Test', 'Guest Inquiry', 'Online Guest')");
   await pool.query("DELETE FROM inquiries WHERE guest_name IN ('Guest Inquiry', 'Asker')");
   await pool.query('DELETE FROM users WHERE id = ?', [nu.body.id]);

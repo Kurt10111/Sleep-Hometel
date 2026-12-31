@@ -10,6 +10,19 @@ const pool = mysql.createPool({
   namedPlaceholders: false,
 });
 
+/**
+ * NOW() / CURRENT_TIMESTAMP must be the hotel's clock (payments, receipts, logins), whatever
+ * time zone the MySQL server runs in. The Philippines has no daylight saving, so a fixed offset is exact.
+ */
+function hotelOffset(tz = env.timezone) {
+  const name = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'longOffset' })
+    .formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value || 'GMT+08:00';
+  const m = name.match(/GMT([+-]\d{2}):?(\d{2})?/);
+  return m ? `${m[1]}:${m[2] || '00'}` : '+00:00';
+}
+const OFFSET = hotelOffset();
+pool.on('connection', (conn) => { conn.query(`SET time_zone = '${OFFSET}'`); });
+
 /** Run `fn(conn)` inside a transaction; commits on success, rolls back on any error. */
 async function withTransaction(fn) {
   const conn = await pool.getConnection();
@@ -26,4 +39,4 @@ async function withTransaction(fn) {
   }
 }
 
-module.exports = { pool, withTransaction };
+module.exports = { pool, withTransaction, hotelOffset };

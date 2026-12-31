@@ -4,6 +4,8 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { addDays, addHoursStr, fmtClock, money, METHODS, SOURCES, TERMS, todayStr } from '../format';
 import { ErrorAlert, Field, Modal, useToast } from './ui';
+import { PhoneInput } from './PhoneInput';
+import { cleanPhone } from '../phone';
 
 /** Stay buttons: how many hours after check-in the check-out falls */
 const MODES = [
@@ -58,7 +60,7 @@ export default function BookingForm({ booking, initial = {}, onClose, onSaved })
       mode: booking ? (booking.stay_type === 'monthly' ? 'monthly' : '') : '1n',
       long_nights: LONG_MIN,
       guest_name: booking?.guest_name ?? '',
-      guest_phone: booking?.guest_phone ?? '',
+      guest_phone: cleanPhone(booking?.guest_phone ?? ''),
       guests_count: Number(booking?.guests_count ?? 1),
       extra_bedding: Number(booking?.extra_bedding ?? 0),
       pets: Number(booking?.pets ?? 0),
@@ -224,7 +226,7 @@ export default function BookingForm({ booking, initial = {}, onClose, onSaved })
 
           {/* 2. Name */}
           <Field label="Name/s"><input className="input" value={f.guest_name} onChange={set('guest_name')} required minLength={2} placeholder="e.g. Kristine Bequillo" /></Field>
-          <Field label="Contact number"><input className="input" inputMode="tel" value={f.guest_phone} onChange={set('guest_phone')} placeholder="09XX XXX XXXX" /></Field>
+          <Field label="Contact number"><PhoneInput optional value={f.guest_phone} onChange={(v) => setF((x) => ({ ...x, guest_phone: v }))} /></Field>
 
           {/* 3. Stay buttons */}
           <div className="span-2">

@@ -1,4 +1,5 @@
 /** Public (no login) endpoints for the guest booking site. */
+const path = require('path');
 const router = require('express').Router();
 const rateLimit = require('express-rate-limit');
 const { z } = require('zod');
@@ -9,6 +10,12 @@ const { ACTIVE_STATUSES, createBooking } = require('../services/bookingService')
 const { capacityOf, getFees, quote, stayWindow } = require('../services/pricing');
 const { surchargesBetween, minNightsError } = require('../services/rateRules');
 const { addDays, hoursBetween, isValidDate, now, today } = require('../utils/dates');
+const dp = require('../services/downPayment');
+const { imageUpload } = require('../utils/imageUpload');
+const { guestPhone } = require('../utils/phone');
+
+dp.ensureDirs();
+const proofUpload = imageUpload(dp.PROOF_DIR);
 
 const requestLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
 const PUBLIC_SETTINGS = ['business_name', 'currency', 'default_check_in_time', 'default_check_out_time', 'contact_phone', 'contact_email', 'address', 'map_location',
@@ -24,6 +31,15 @@ router.get('/settings', ah(async (_req, res) => {
   res.json({ ...Object.fromEntries(rows.map((r) => [r.setting_key, r.setting_value])), now: now() });
 }));
 
+/** What a guest needs to pay the down payment: the percent and the methods that are switched on. */
+router.get('/payment-info', ah(async (_req, res) => {
+  const methods = await dp.listMethods({ activeOnly: true });
+  res.json({
+    dp_percent: await dp.getDpPercent(),
+    methods: methods.map(({ code, label, account_name, account_number, bank_name, qr_image }) => ({ code, label, account_name, account_number, bank_name, qr_image })),
+  });
+}));
+
 /** All bookable rooms (home page). */
 router.get('/rooms', ah(async (_req, res) => {
   const [rooms] = await pool.query(`SELECT ${ROOM_COLS} FROM rooms WHERE status = 'available' ${ORDER}`);
@@ -36,7 +52,7 @@ router.get('/rooms/:id', ah(async (req, res) => {
   if (!rooms.length) throw ApiError.notFound('Room not found');
   const from = today();
   const [booked] = await pool.query(
-    `SELECT check_in, check_out FROM bookings
+    `SELECT check_in, check_out, IF(status = 'pending', 'pending', 'booked') AS hold FROM bookings
       WHERE room_id = ? AND status IN (?) AND check_out > ? AND check_in < ? ORDER BY check_in`,
     [req.params.id, ACTIVE_STATUSES, `${from} 00:00:00`, `${addDays(from, 120)} 00:00:00`],
   );
@@ -84,10 +100,11 @@ router.get('/search', ah(async (req, res) => {
   const win = resolveStay(s);
   const [rooms] = await pool.query(`SELECT ${ROOM_COLS} FROM rooms WHERE status = 'available' ${ORDER}`);
   const [busy] = await pool.query(
-    'SELECT DISTINCT room_id FROM bookings WHERE status IN (?) AND check_in < ? AND check_out > ?',
+    'SELECT room_id, MIN(status = \'pending\') AS only_pending FROM bookings WHERE status IN (?) AND check_in < ? AND check_out > ? GROUP BY room_id',
     [ACTIVE_STATUSES, win.check_out, win.check_in],
   );
-  const taken = new Set(busy.map((r) => r.room_id));
+  // 'pending' = held only by a booking waiting for approval; 'booked' = confirmed or occupied
+  const holdOf = new Map(busy.map((r) => [r.room_id, Number(r.only_pending) ? 'pending' : 'booked']));
   const fees = await getFees();
   const nights = s.stay_type === '12h' ? 0 : s.stay_type === 'custom'
     ? Math.max(1, Math.floor((hoursBetween(win.check_in, win.check_out) + 2) / 24)) : s.nights;
@@ -101,7 +118,8 @@ router.get('/search', ah(async (req, res) => {
       ...r,
       capacity: cap,
       fit,
-      available: !taken.has(r.id),
+      available: !holdOf.has(r.id),
+      hold: holdOf.get(r.id) || null,
       // Price with no bed sets (cheapest); the guest can add bed sets in the next step
       quote: fit === 'too_small' ? null : quote(r, { ...win, guests_count: s.guests, extra_bedding: 0 }, fees, rulesFor(r.id)),
     };
@@ -113,7 +131,7 @@ router.get('/search', ah(async (req, res) => {
  * Booking request: holds the room immediately as a PENDING booking through the
  * same locked overlap check staff use, so two guests can never get the same slot.
  * ------------------------------------------------------------------------- */
-const phone = z.string({ required_error: 'Enter your mobile number' }).trim().min(7, 'Enter your mobile number').max(40);
+const phone = guestPhone;
 const requestSchema = staySchema.extend({
   room_id: z.coerce.number().int().positive(),
   extra_bedding: z.coerce.number().int().min(0).max(20).default(0),
@@ -123,10 +141,35 @@ const requestSchema = staySchema.extend({
   guest_email: z.string().trim().email('Enter a valid email').max(160).optional().nullable().or(z.literal('')),
   notes: z.string().trim().max(1000).optional().nullable(),
   website: z.string().max(0).optional(), // honeypot: bots fill it, humans never see it
+  // Down payment: how they paid and the receipt's reference no. (the receipt image comes as the "proof" file)
+  method_code: z.string({ required_error: 'Choose how you paid the down payment' }).trim().min(1, 'Choose how you paid the down payment').max(32),
+  reference_no: z.string({ required_error: 'Enter the reference number on your receipt' }).trim().max(80),
 });
 
-router.post('/bookings', requestLimiter, ah(async (req, res) => {
-  const b = parse(requestSchema, req.body);
+/**
+ * POST /api/public/bookings (multipart/form-data): booking fields + "proof" (receipt image).
+ * A booking is only accepted with a down-payment receipt; staff verify it before the money counts.
+ */
+router.post('/bookings', requestLimiter, proofUpload.single('proof'), ah(async (req, res) => {
+  const file = req.file ? req.file.path : null;
+  try {
+    res.status(201).json(await bookWithProof(req.body, req.file));
+  } catch (e) {
+    dp.removeFile(file); // never keep a receipt for a booking that did not go through
+    throw e;
+  }
+}));
+
+async function bookWithProof(body, file) {
+  const b = parse(requestSchema, body);
+  const methods = await dp.listMethods({ activeOnly: true });
+  if (!methods.length) throw ApiError.unprocessable("Online payment isn't available right now. Please message or call us to book.");
+  const method = methods.find((m) => m.code === b.method_code);
+  if (!method) throw ApiError.unprocessable('That payment method is not available right now. Please choose another.');
+  if (!file) throw ApiError.unprocessable('Upload a photo or screenshot of your receipt (JPG, PNG or WebP).');
+  const ref = dp.normalizeRef(b.reference_no);
+  if (!dp.validRef(ref)) throw ApiError.unprocessable('Enter the reference number exactly as it appears on your receipt.');
+  await dp.assertRefUnused(ref);
   const win = resolveStay(b);
   const [[room]] = await pool.query(`SELECT ${ROOM_COLS}, status FROM rooms WHERE id = ?`, [b.room_id]);
   if (!room || room.status !== 'available') throw ApiError.unprocessable('That room is not available for booking.');
@@ -154,15 +197,31 @@ router.post('/bookings', requestLimiter, ah(async (req, res) => {
     }
     throw e;
   }
-  res.status(201).json({
+  const percent = await dp.getDpPercent();
+  const dpDue = Math.min(dp.dpAmount(booking.total_amount, percent), Number(booking.total_amount));
+  try {
+    await pool.query(
+      'INSERT INTO payment_proofs (booking_id, method_code, amount, reference_no, image_file) VALUES (?,?,?,?,?)',
+      [booking.id, method.code, dpDue, ref, path.basename(file.path)],
+    );
+  } catch (e) {
+    await pool.query('DELETE FROM bookings WHERE id = ?', [booking.id]); // no hold without its receipt
+    throw e;
+  }
+  return {
     reference: booking.reference,
     room: `${room.code} ${room.name}`,
     check_in: booking.check_in,
     check_out: booking.check_out,
     total_amount: booking.total_amount,
-    message: 'We will call or text you shortly to confirm your booking.',
-  });
-}));
+    dp_percent: percent,
+    dp_amount: dpDue,
+    balance: Number(booking.total_amount) - dpDue,
+    payment_method: method.label,
+    payment_reference: ref,
+    message: 'We received your down payment receipt. We will check it and call or text you to confirm your booking.',
+  };
+}
 
 /* ---------------------------------------------------------------------------
  * Questions (no room hold). Dates are optional.

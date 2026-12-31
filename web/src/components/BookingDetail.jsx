@@ -1,8 +1,9 @@
-import { useState } from 'react';
-import { api } from '../api';
+import { useEffect, useState } from 'react';
+import { api, apiBlobUrl } from '../api';
 import { useAuth } from '../auth';
 import { addHoursStr, checkOutRange, COMMISSION_TONE, commissionState, fmtDate, fmtDateTime, fmtRange, METHODS, money, moneyExact, SOURCES, STATUS, stayLabel } from '../format';
 import BookingForm from './BookingForm';
+import { PhoneActions } from './PhoneInput';
 import { Badge, ErrorAlert, Field, Loading, Modal, PaymentBadge, StatusBadge, useAsync, useToast } from './ui';
 
 const NEXT = {
@@ -97,6 +98,74 @@ function DiscountPanel({ b, onChanged }) {
           <button className="btn btn-ghost btn-sm" onClick={() => decide('reject')}>Reject</button>
         </div>
       ) : <span className="small muted">The total stays {money(b.total_amount)} until the owner approves.</span>)}
+    </div>
+  );
+}
+
+/** Receipt image: fetched with the staff sign-in (receipts are never public). */
+function ProofImage({ proofId, onOpen }) {
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let u = '';
+    let alive = true;
+    apiBlobUrl(`/bookings/proofs/${proofId}/image`).then((x) => { u = x; if (alive) setUrl(x); else URL.revokeObjectURL(x); }).catch(() => alive && setFailed(true));
+    return () => { alive = false; if (u) URL.revokeObjectURL(u); };
+  }, [proofId]);
+  return (
+    <button type="button" className="proof-img" onClick={() => url && onOpen(url)} aria-label="Open receipt">
+      {url ? <img src={url} alt="Guest's payment receipt" /> : <span className="small muted">{failed ? 'Image missing' : 'Loading…'}</span>}
+    </button>
+  );
+}
+
+/** Down payment receipts guests uploaded with an online booking: verify (records the DP) or reject. */
+function ProofPanel({ b, onChanged }) {
+  const { can } = useAuth();
+  const toast = useToast();
+  const [err, setErr] = useState(null);
+  const [big, setBig] = useState('');
+  const canDecide = can('payments.record');
+  const decide = async (p, decision) => {
+    if (decision === 'reject' && !window.confirm('Reject this receipt? No payment will be recorded.')) return;
+    setErr(null);
+    try {
+      await api(`/bookings/proofs/${p.id}/decision`, { method: 'POST', body: { decision } });
+      toast(decision === 'verify' ? `Down payment of ${money(p.amount)} recorded` : 'Receipt rejected');
+      onChanged();
+    } catch (e) { setErr(e); }
+  };
+  const tone = { pending: 'amber', verified: 'green', rejected: 'red' };
+  const label = { pending: 'Waiting for checking', verified: 'Verified', rejected: 'Rejected' };
+  return (
+    <div className="card card-pad stack" style={{ gap: 10 }}>
+      <h3>Payment proof</h3>
+      <ErrorAlert error={err} />
+      {b.proofs.map((p) => (
+        <div key={p.id} className="proof-row">
+          <ProofImage proofId={p.id} onOpen={setBig} />
+          <div className="proof-meta">
+            <div className="row" style={{ flexWrap: 'wrap' }}><Badge tone={tone[p.status]}>{label[p.status]}</Badge></div>
+            <div><span className="muted">Down payment</span> <b>{money(p.amount)}</b> via {p.method_label || METHODS[p.method_code] || p.method_code}</div>
+            <div><span className="muted">Reference no.</span> <span className="proof-ref">{p.reference_no}</span></div>
+            <div className="small muted">Sent {fmtDateTime(p.created_at)}{p.decided_by_name ? ` · ${label[p.status].toLowerCase()} by ${p.decided_by_name}` : ''}</div>
+            {p.status === 'pending' && canDecide && (
+              <div className="row" style={{ flexWrap: 'wrap', marginTop: 4 }}>
+                <button className="btn btn-primary btn-sm" onClick={() => decide(p, 'verify')}>Verify, record {money(p.amount)}</button>
+                <button className="btn btn-ghost btn-sm" onClick={() => decide(p, 'reject')}>Reject</button>
+              </div>
+            )}
+            {p.status === 'pending' && !canDecide && <span className="small muted">The owner checks this receipt.</span>}
+          </div>
+        </div>
+      ))}
+      <span className="small muted">Check the amount and reference no. in your GCash, Maya or bank app before verifying.</span>
+      {big && (
+        <div className="lightbox" onClick={() => setBig('')} role="dialog" aria-label="Receipt">
+          <button type="button" className="lightbox-close" aria-label="Close">×</button>
+          <img src={big} alt="" style={{ background: '#fff' }} />
+        </div>
+      )}
     </div>
   );
 }
@@ -258,11 +327,12 @@ export default function BookingDetail({ id, onClose, onChanged }) {
             <div className="card card-pad stack" style={{ gap: 8 }}>
               <h3>Guest</h3>
               <div><b>{b.guest_name}</b></div>
-              <div className="muted">{b.guest_phone || 'No contact number'}</div>
+              <PhoneActions phone={b.guest_phone} />
               <div><span className="muted">Booked by</span><br />{b.booked_by_name || '—'}</div>
               <div><span className="muted">Agent</span><br />{b.agent_name || 'Walk-in / direct'}</div>
             </div>
           </div>
+          {b.proofs?.length > 0 && <ProofPanel b={b} onChanged={changed} />}
           {b.discount_status && <DiscountPanel b={b} onChanged={changed} />}
           <ExtendPanel b={b} onChanged={changed} />
           {'agent_fee' in b && b.agent_name && <CommissionPanel b={b} onChanged={changed} />}

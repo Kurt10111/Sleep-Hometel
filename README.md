@@ -29,7 +29,7 @@ docker compose up -d          # MySQL on localhost:3318, root password "devpass"
 cd backend
 cp .env.example .env          # set DB_HOST / DB_PORT / DB_USER / DB_PASSWORD / JWT_SECRET
 npm install
-npm run db:migrate            # creates the "bookease" database, tables and triggers (drops existing tables!)
+npm run db:migrate            # fresh install only: creates the database, tables and triggers (refuses if accounts exist; FORCE_WIPE=1 to erase)
 npm run db:seed               # demo users, 6 rooms with photos, ~14 months of bookings/expenses
 npm run db:upgrade            # existing database: add new columns/tables WITHOUT deleting data (safe to re-run)
 npm run dev                   # http://localhost:4000/api
@@ -39,7 +39,7 @@ Checks:
 
 ```bash
 npm test                      # unit tests: overlap rule, dates, report windows, schema parser
-npm run smoke                 # 48 end-to-end checks against the running API (RBAC, double-booking, races, reports)
+npm run smoke                 # 166 end-to-end checks against the running API (RBAC, double-booking, races, reports)
 ```
 
 ### 3. Web
@@ -53,7 +53,7 @@ npm run dev                   # http://localhost:5173  (proxies /api to :4000)
 - `/`: public room showcase and inquiry form, no login needed
 - `/login`: staff sign-in; each role is routed to its own dashboard at `/app/...`
 
-For a production build, set `VITE_API_URL=https://your-api` in `web/.env`, then `npm run build`.
+For production, the API serves the built web app itself (same address, no CORS). See [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ### 4. Mobile (Expo)
 
@@ -184,9 +184,12 @@ mobile/
 
 ## Production notes
 
-- Set a long random `JWT_SECRET` and `NODE_ENV=production`. The server refuses to start in production with the default secret.
-- Restrict `CORS_ORIGINS` to your web origin(s).
-- Remove or change the seeded accounts. The demo-account shortcuts on the login page only appear in dev builds.
-- `npm run db:migrate` **drops and recreates** all tables. Use it only for a fresh install.
+Full guide: [docs/DEPLOY.md](docs/DEPLOY.md).
+
+- Set a long random `JWT_SECRET` (32+ characters) and `NODE_ENV=production`. The server refuses to start otherwise.
+- With `NODE_ENV=production` the API also serves `web/dist`, so build the web app first (`npm run build` at the repo root).
+- Cross-origin API access is off in production unless `CORS_ORIGINS` lists the allowed sites.
+- `npm run db:seed` (demo data) is disabled in production. Use `npm run create-superadmin` on a fresh install.
+- `npm run db:migrate` **drops and recreates** all tables. It refuses on a database that has accounts unless `FORCE_WIPE=1`.
 - Uploaded room photos are stored in `backend/uploads/`. Back up this folder, or switch to object storage.
-- Seed photos are loaded from Unsplash URLs; replace them with your own.
+- The 8 room posters ship in `backend/seed-assets/`; the server copies any missing one into `uploads/` on start.

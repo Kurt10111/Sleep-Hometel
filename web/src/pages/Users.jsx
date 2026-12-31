@@ -8,15 +8,18 @@ import { Badge, ErrorAlert, Field, Loading, Modal, useAsync, useToast } from '..
 const ROLE_TONE = { superadmin: 'ink', owner: 'purple', admin: 'green', agent: 'amber' };
 const ROLE_HELP = {
   owner: 'Full business visibility: sales, profit, bookings, expenses, rooms and pricing.',
-  admin: 'Operations: approve bookings, manage rooms, log expenses, handle inquiries.',
+  admin: 'Finance: expenses, deposits and sales reports. Can see bookings but not change them.',
   agent: 'Book clients and see only their own bookings. No financial reports or expenses.',
-  superadmin: 'Everything, including accounts, permissions, settings and audit logs.',
+  superadmin: 'Everything, including accounts, permissions, settings and audit logs. Only a superadmin can create or change superadmin accounts.',
 };
 
 export default function Users() {
   const { can, user: me } = useAuth();
   const toast = useToast();
   const manage = can('users.manage');
+  const isSuper = me.role === 'superadmin';
+  // Owners manage staff; superadmin accounts are locked to superadmins
+  const canTouch = (u) => manage && (isSuper || u.role !== 'superadmin');
   const [filters, setFilters] = useState({ q: '', role: '', status: '' });
   const { data, loading, error, reload } = useAsync(() => api('/users', { query: filters }), [filters]);
   const [editing, setEditing] = useState(null);
@@ -34,7 +37,7 @@ export default function Users() {
       <div className="page-head">
         <div>
           <h1>Users & roles</h1>
-          <p>{manage ? 'Create and manage Owner, Admin and Agent accounts.' : 'Staff and agent accounts (view only).'}</p>
+          <p>{manage ? 'Create accounts, reset passwords and deactivate staff who leave.' : 'Staff and agent accounts (view only).'}</p>
         </div>
         {manage && <button className="btn btn-primary" onClick={() => setEditing({})}><Plus size={16} /> New user</button>}
       </div>
@@ -64,11 +67,11 @@ export default function Users() {
                     <td data-label="Status"><Badge tone={u.is_active ? 'green' : 'gray'}>{u.is_active ? 'Active' : 'Inactive'}</Badge>
                       <span className="cell-sub">Last login {u.last_login_at ? fmtDate(u.last_login_at) : 'never'}</span></td>
                     {manage && (
-                      <td data-label="Actions" className="right nowrap">
+                      <td data-label="Actions" className="right nowrap">{canTouch(u) && <>
                         <button className="btn btn-ghost icon-btn btn-sm" onClick={() => setEditing(u)} aria-label="Edit"><Pencil size={15} /></button>
                         <button className="btn btn-ghost icon-btn btn-sm" onClick={() => setResetting(u)} aria-label="Reset password"><KeyRound size={15} /></button>
                         {u.id !== me.id && <button className="btn btn-ghost btn-sm" onClick={() => toggle(u)}>{u.is_active ? 'Deactivate' : 'Activate'}</button>}
-                      </td>
+                      </>}</td>
                     )}
                   </tr>
                 ))}
@@ -77,13 +80,13 @@ export default function Users() {
           </div>
         )}
       </div>
-      {editing && <UserForm user={editing.id ? editing : null} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
+      {editing && <UserForm user={editing.id ? editing : null} allowSuper={isSuper} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
       {resetting && <ResetPassword user={resetting} onClose={() => setResetting(null)} />}
     </>
   );
 }
 
-function UserForm({ user, onClose, onSaved }) {
+function UserForm({ user, allowSuper, onClose, onSaved }) {
   const toast = useToast();
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -117,7 +120,7 @@ function UserForm({ user, onClose, onSaved }) {
           <Field label="Phone"><input className="input" value={f.phone} onChange={set('phone')} /></Field>
           <Field label="Role">
             <select className="input" value={f.role} onChange={set('role')}>
-              <option value="owner">Owner</option><option value="admin">Admin</option><option value="agent">Agent</option><option value="superadmin">Superadmin</option>
+              <option value="agent">Agent</option><option value="admin">Admin</option><option value="owner">Owner</option>{allowSuper && <option value="superadmin">Superadmin</option>}
             </select>
           </Field>
           <p className="small muted span-2">{ROLE_HELP[f.role]}</p>

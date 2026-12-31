@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api';
-import { BadgePercent } from 'lucide-react';
-import { ErrorAlert, Field, Loading, useAsync, useToast } from '../components/ui';
+import { api, assetUrl } from '../api';
+import { BadgePercent, QrCode, Wallet } from 'lucide-react';
+import { Badge, ErrorAlert, Field, Loading, useAsync, useToast } from '../components/ui';
 import { money } from '../format';
 
 /** Every permission the API checks, grouped for the matrix. */
@@ -17,7 +17,6 @@ const PERMISSIONS = {
 const FIELDS = [
   ['business_name', 'Business name'], ['currency', 'Currency'], ['contact_email', 'Contact email'], ['contact_phone', 'Contact phone'],
   ['address', 'Address'], ['map_location', 'Map pin (latitude, longitude)'], ['facebook_url', 'Facebook page link'], ['tiktok_url', 'TikTok link'], ['default_check_in_time', 'Default check-in time'], ['default_check_out_time', 'Default check-out time'],
-  ['down_payment_percent', 'Suggested down payment (%)'],
 ];
 
 export default function Settings() {
@@ -60,6 +59,8 @@ export default function Settings() {
           )}
         </div>
       </form>
+
+      {settings.data && <PaymentMethods initialPercent={settings.data.dp_percent} onSaved={settings.reload} />}
 
       {settings.data && <LongStayDiscount initial={settings.data} onSaved={settings.reload} />}
 
@@ -157,6 +158,110 @@ function LongStayDiscount({ initial, onSaved }) {
           ) : (
             <><b>Discount is off</b><span>Set a percent above 0 to offer it on the booking page.</span></>
           )}
+        </div>
+      </div>
+    </form>
+  );
+}
+
+/** Superadmin: how guests pay the online down payment. Only methods switched on are shown to guests. */
+function PaymentMethods({ initialPercent, onSaved }) {
+  const toast = useToast();
+  const list = useAsync(() => api('/admin/payment-methods'), []);
+  const [pct, setPct] = useState(String(initialPercent ?? '50'));
+  const [error, setError] = useState(null);
+  const p = Number(pct);
+  const pctOk = Number.isInteger(p) && p >= 1 && p <= 100;
+  const onCount = list.data?.filter((m) => m.is_active).length ?? 0;
+
+  const savePct = async (e) => {
+    e.preventDefault();
+    setError(null);
+    if (!pctOk) return;
+    try { await api('/admin/settings', { method: 'PUT', body: { dp_percent: String(p) } }); toast(`Down payment set to ${p}%`); onSaved?.(); }
+    catch (err) { setError(err); }
+  };
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <div>
+          <h3><Wallet size={18} style={{ verticalAlign: '-3px', color: 'var(--gold-600)' }} /> Payment methods for online booking</h3>
+          <p className="small muted">Guests pay the down payment with a method that is <b>on</b>, then upload the receipt. Switch a method off when it isn't available, and back on when it is.</p>
+        </div>
+      </div>
+      <div className="card-body stack">
+        <ErrorAlert error={error || list.error} />
+        {onCount === 0 && list.data && <div className="alert alert-error">Every method is off, so guests cannot book online right now. They see your contact details instead.</div>}
+        <form className="row" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }} onSubmit={savePct}>
+          <Field label="Down payment required (%)" error={!pctOk ? 'Enter a whole number from 1 to 100.' : null} style={{ maxWidth: 240 }}>
+            <input className="input" type="number" min={1} max={100} step="1" value={pct} onChange={(e) => setPct(e.target.value)} />
+          </Field>
+          <button className="btn btn-secondary" disabled={!pctOk}>Save percent</button>
+        </form>
+        {list.loading && !list.data ? <Loading /> : (
+          <div className="grid grid-2">
+            {list.data?.map((m) => <MethodCard key={m.id} m={m} onChanged={list.reload} />)}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MethodCard({ m, onChanged }) {
+  const toast = useToast();
+  const [f, setF] = useState({ account_name: m.account_name || '', account_number: m.account_number || '', bank_name: m.bank_name || '' });
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const bank = m.code === 'bank_transfer';
+  const dirty = f.account_name !== (m.account_name || '') || f.account_number !== (m.account_number || '') || f.bank_name !== (m.bank_name || '');
+
+  const call = async (fn, msg) => {
+    setBusy(true);
+    setError(null);
+    try { await fn(); toast(msg); onChanged(); } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+  const body = () => ({ account_name: f.account_name.trim() || null, account_number: f.account_number.trim() || null, ...(bank ? { bank_name: f.bank_name.trim() || null } : {}) });
+  const save = (e) => { e.preventDefault(); call(() => api(`/admin/payment-methods/${m.id}`, { method: 'PATCH', body: body() }), `${m.label} details saved`); };
+  const toggle = () => call(
+    () => api(`/admin/payment-methods/${m.id}`, { method: 'PATCH', body: { ...body(), is_active: !m.is_active } }),
+    m.is_active ? `${m.label} switched off. Guests won't see it.` : `${m.label} switched on for guests`,
+  );
+  const uploadQr = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const form = new FormData();
+    form.append('qr', file);
+    call(() => api(`/admin/payment-methods/${m.id}/qr`, { method: 'POST', form }), `${m.label} QR code updated`);
+  };
+  const removeQr = () => { if (window.confirm(`Remove the ${m.label} QR code?`)) call(() => api(`/admin/payment-methods/${m.id}/qr`, { method: 'DELETE' }), 'QR code removed'); };
+
+  return (
+    <form className="pm-card" onSubmit={save}>
+      <div className="pm-head">
+        <div className="row"><b>{m.label}</b> <Badge tone={m.is_active ? 'green' : 'gray'}>{m.is_active ? 'On' : 'Off'}</Badge></div>
+        <button type="button" className={`btn btn-sm ${m.is_active ? 'btn-secondary' : 'btn-primary'}`} onClick={toggle} disabled={busy}>
+          {m.is_active ? 'Switch off' : 'Switch on'}
+        </button>
+      </div>
+      <ErrorAlert error={error} />
+      <div className="row" style={{ alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
+        <div className="stack" style={{ gap: 6, alignItems: 'center' }}>
+          <div className="pm-qr">{m.qr_image ? <img src={assetUrl(m.qr_image)} alt={`${m.label} QR code`} /> : <QrCode size={30} />}</div>
+          <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+            {m.qr_image ? 'Change QR' : 'Upload QR'}
+            <input type="file" accept="image/png,image/jpeg,image/webp" onChange={uploadQr} style={{ display: 'none' }} />
+          </label>
+          {m.qr_image && <button type="button" className="btn btn-ghost btn-sm" onClick={removeQr} disabled={busy}>Remove</button>}
+        </div>
+        <div className="stack" style={{ gap: 10, flex: 1, minWidth: 200 }}>
+          {bank && <Field label="Bank"><input className="input" value={f.bank_name} onChange={set('bank_name')} placeholder="e.g. BDO" maxLength={80} /></Field>}
+          <Field label="Account name"><input className="input" value={f.account_name} onChange={set('account_name')} placeholder="e.g. Sleep Hometel" maxLength={120} /></Field>
+          <Field label={bank ? 'Account number' : 'Mobile number'}><input className="input" value={f.account_number} onChange={set('account_number')} placeholder={bank ? 'Account number' : '09XX XXX XXXX'} maxLength={60} /></Field>
+          <button className="btn btn-primary btn-sm" disabled={busy || !dirty} style={{ alignSelf: 'flex-start' }}>Save details</button>
         </div>
       </div>
     </form>

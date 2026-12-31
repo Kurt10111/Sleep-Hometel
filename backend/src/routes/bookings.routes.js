@@ -9,6 +9,9 @@ const d = require('../utils/dates');
 const { capacityOf, getFees, quote } = require('../services/pricing');
 const { surchargesFor, minNightsError, canBypassMinNights } = require('../services/rateRules');
 const { sanitizeCommissionInput, hideCommission } = require('../services/commission');
+const path = require('path');
+const dp = require('../services/downPayment');
+const { optionalPhone } = require('../utils/phone');
 
 const { toSqlDateTime } = d;
 
@@ -25,7 +28,7 @@ const bookingSchema = z.object({
   room_id: z.coerce.number().int().positive(),
   guest_name: z.string().trim().min(2).max(120),
   guest_email: z.string().trim().email().max(160).optional().nullable().or(z.literal('')),
-  guest_phone: z.string().trim().max(40).optional().nullable(),
+  guest_phone: optionalPhone,
   guests_count: z.coerce.number().int().min(1).max(50).default(1),
   extra_bedding: z.coerce.number().int().min(0).max(50).default(0),
   pets: z.coerce.number().int().min(0).max(10).default(0),
@@ -106,7 +109,8 @@ router.get('/', requirePermission('bookings.view_all', 'bookings.view_own'), ah(
             COALESCE(ag.full_name, b.agent_name) AS agent_name,
             COALESCE(pm.downpayment,0) AS downpayment, COALESCE(pm.walkin,0) AS walkin,
             (b.total_amount - b.amount_paid) AS balance,
-            (SELECT p.method FROM payments p WHERE p.booking_id = b.id ORDER BY p.paid_at DESC, p.id DESC LIMIT 1) AS payment_mode
+            (SELECT p.method FROM payments p WHERE p.booking_id = b.id ORDER BY p.paid_at DESC, p.id DESC LIMIT 1) AS payment_mode,
+            (SELECT COUNT(*) FROM payment_proofs pp WHERE pp.booking_id = b.id AND pp.status = 'pending') AS proofs_pending
        FROM bookings b
        JOIN rooms r ON r.id = b.room_id
        LEFT JOIN users bu ON bu.id = b.booked_by_user_id
@@ -199,7 +203,34 @@ router.get('/:id', requirePermission('bookings.view_all', 'bookings.view_own'), 
        FROM booking_extensions e LEFT JOIN users u ON u.id = e.requested_by WHERE e.booking_id = ? ORDER BY e.id`,
     [b.id],
   );
-  res.json(hideCommission(req.user, { ...b, payments, extensions }));
+  res.json(hideCommission(req.user, { ...b, payments, extensions, proofs: await dp.proofsFor(b.id) }));
+}));
+
+/** Load a proof and its booking, with the same visibility rule as the booking itself. */
+async function loadProof(req) {
+  const [[p]] = await pool.query('SELECT * FROM payment_proofs WHERE id = ?', [req.params.proofId]);
+  if (!p) throw ApiError.notFound('Proof not found');
+  req.params.id = p.booking_id;
+  await loadScoped(req);
+  return p;
+}
+
+/** GET /api/bookings/proofs/:proofId/image: the receipt image, only for staff who can see the booking */
+router.get('/proofs/:proofId/image', requirePermission('bookings.view_all', 'bookings.view_own'), ah(async (req, res) => {
+  const p = await loadProof(req);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.sendFile(path.join(dp.PROOF_DIR, path.basename(p.image_file)), (err) => {
+    if (err && !res.headersSent) res.status(404).json({ error: 'Receipt image not found' });
+  });
+}));
+
+/** POST /api/bookings/proofs/:proofId/decision {decision: verify|reject}: verify records the DP as a payment */
+router.post('/proofs/:proofId/decision', requirePermission('payments.record'), ah(async (req, res) => {
+  const { decision } = parse(z.object({ decision: z.enum(['verify', 'reject']) }), req.body);
+  await loadProof(req);
+  const out = await dp.decideProof(Number(req.params.proofId), decision, req.user);
+  audit(req, `payment_proof.${out.status}`, 'booking', out.booking_id, { proof_id: out.id, reference_no: out.reference_no, amount: out.amount });
+  res.json({ ok: true, status: out.status });
 }));
 
 router.post('/', requirePermission('bookings.create'), ah(async (req, res) => {
@@ -277,7 +308,7 @@ router.post('/:id/payments', requirePermission('payments.record'), ah(async (req
   const body = parse(
     z.object({
       amount: z.coerce.number().refine((n) => n !== 0, 'Amount cannot be zero'),
-      method: z.enum(['cash', 'gcash', 'bank_transfer', 'card', 'other']).default('cash'),
+      method: z.enum(['cash', 'gcash', 'maya', 'bank_transfer', 'card', 'other']).default('cash'),
       kind: z.enum(['down_payment', 'balance', 'full', 'refund']).optional(),
       reference_no: z.string().max(80).optional().nullable(),
     }),

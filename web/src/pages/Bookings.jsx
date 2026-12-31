@@ -7,6 +7,20 @@ import BookingForm from '../components/BookingForm';
 import BookingDetail from '../components/BookingDetail';
 import MonthPicker from '../components/MonthPicker';
 import { Badge, Empty, ErrorAlert, Loading, Pager, StatusBadge, useAsync } from '../components/ui';
+import { CopyButton } from '../components/PhoneInput';
+import { prettyPhone } from '../phone';
+
+/** Guest number under the name, with a Copy button for texting or calling. */
+function PhoneLine({ phone }) {
+  if (!phone) return null;
+  const digits = String(phone).replace(/[^\d+]/g, '');
+  return (
+    <span className="cell-sub phone-line">
+      <span className="num">{prettyPhone(digits)}</span>
+      <CopyButton text={digits} className="btn btn-ghost btn-copy" />
+    </span>
+  );
+}
 
 /** Every pending request, any month: online and agent requests must never hide behind the month filter. */
 function PendingRequests({ onOpen, refreshKey }) {
@@ -29,11 +43,14 @@ function PendingRequests({ onOpen, refreshKey }) {
             {data.data.map((b) => (
               <tr key={b.id} onClick={() => onOpen(b.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onOpen(b.id)}>
                 <td data-label="Guest" className="cell-guest"><span className="cell-main">{b.guest_name}</span>
-                  <span className="cell-sub">{b.guest_phone || b.reference} · received {fmtShort(b.created_at)}</span></td>
+                  <span className="cell-sub">{b.reference} · received {fmtShort(b.created_at)}</span>
+                  <PhoneLine phone={b.guest_phone} /></td>
                 <td data-label="Room" className="nowrap">{b.room_code}</td>
                 <td data-label="Check-in → out" className="date">{fmtShort(b.check_in)} → {fmtShort(b.check_out)}</td>
                 <td data-label="From" className="nowrap">{b.source === 'online' ? 'Website' : b.source === 'agent' ? 'Agent' : 'Staff'}</td>
-                <td data-label="Total" className="right num">{money(b.total_amount)}</td>
+                <td data-label="Total" className="right num">{money(b.total_amount)}
+                  {Number(b.proofs_pending) > 0 && <span className="cell-sub"><Badge tone="amber">DP receipt to check</Badge></span>}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -114,6 +131,7 @@ export default function Bookings() {
                         <td data-label="Guest" className="cell-guest">
                           <span className="cell-main">{b.guest_name}</span>
                           <span className="cell-sub">{b.room_code} · {b.guests_count} pax · {b.reference}</span>
+                          <PhoneLine phone={b.guest_phone} />
                         </td>
                         <td data-label="Stay">
                           <span className="nowrap">{fmtShort(b.check_in)} → {fmtShort(b.check_out)}</span>
@@ -126,6 +144,7 @@ export default function Bookings() {
                         <td data-label="Paid" className="right">
                           <span className="num">DP {money(b.downpayment)}</span>
                           <span className="cell-sub num">Walk-in {money(b.walkin)}{b.payment_mode ? ` · ${METHODS[b.payment_mode]}` : ''}</span>
+                          {Number(b.proofs_pending) > 0 && <span className="cell-sub"><Badge tone="amber">DP receipt to check</Badge></span>}
                         </td>
                         <td data-label="Balance" className={`right num ${owes ? 'text-red' : 'muted'}`}>{owes ? money(b.balance) : '—'}</td>
                         <td data-label="Agent">

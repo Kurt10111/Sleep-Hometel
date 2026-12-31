@@ -68,6 +68,11 @@ const pick = (arr) => arr[Math.floor(rand() * arr.length)];
 const between = (a, b) => a + Math.floor(rand() * (b - a + 1));
 
 async function main() {
+  if (process.env.NODE_ENV === 'production') {
+    console.error('Seeding loads demo accounts and fake bookings. It is disabled when NODE_ENV=production.');
+    console.error('For a fresh install use: npm run create-superadmin');
+    process.exit(1);
+  }
   const conn = await pool.getConnection();
   try {
     const [[{ n }]] = await conn.query('SELECT COUNT(*) AS n FROM users');

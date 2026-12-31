@@ -1,0 +1,13 @@
+{
+  "name": "sleep-hometel",
+  "private": true,
+  "description": "Sleep Hometel booking, expense and sales system (API + web app)",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "install:all": "npm --prefix backend ci && npm --prefix web ci",
+    "build": "npm --prefix web run build",
+    "start": "npm --prefix backend start",
+    "db:upgrade": "npm --prefix backend run db:upgrade",
+    "test": "npm --prefix backend test"
+  }
+}

@@ -12,7 +12,8 @@
     "db:reset": "node src/scripts/migrate.js && node src/scripts/seed.js",
     "test": "node --test test/",
     "smoke": "node src/scripts/smoke.js",
-    "db:upgrade": "node src/scripts/upgrade.js"
+    "db:upgrade": "node src/scripts/upgrade.js",
+    "create-superadmin": "node src/scripts/create-superadmin.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -26,5 +27,8 @@
     "multer": "^1.4.5-lts.1",
     "mysql2": "^3.11.3",
     "zod": "^3.23.8"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }
