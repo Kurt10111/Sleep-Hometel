@@ -9,7 +9,7 @@ const d = require('../utils/dates');
 const { capacityOf, getFees, quote } = require('../services/pricing');
 const { surchargesFor, minNightsError, canBypassMinNights } = require('../services/rateRules');
 const { sanitizeCommissionInput, hideCommission } = require('../services/commission');
-const path = require('path');
+const files = require('../services/files');
 const dp = require('../services/downPayment');
 const { optionalPhone } = require('../utils/phone');
 
@@ -82,7 +82,7 @@ router.get('/', requirePermission('bookings.view_all', 'bookings.view_own'), ah(
     params.push(start, d.addMonths(start, 1));
   }
   if (q) {
-    where.push('(b.guest_name LIKE ? OR b.reference LIKE ? OR b.guest_email LIKE ? OR b.guest_phone LIKE ?)');
+    where.push('(b.guest_name ILIKE ? OR b.reference ILIKE ? OR b.guest_email ILIKE ? OR b.guest_phone ILIKE ?)');
     params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
@@ -218,10 +218,12 @@ async function loadProof(req) {
 /** GET /api/bookings/proofs/:proofId/image: the receipt image, only for staff who can see the booking */
 router.get('/proofs/:proofId/image', requirePermission('bookings.view_all', 'bookings.view_own'), ah(async (req, res) => {
   const p = await loadProof(req);
+  const f = await files.getFile(p.image_file);
+  if (!f || f.kind !== 'proof') throw ApiError.notFound('Receipt image not found');
   res.setHeader('Cache-Control', 'private, no-store');
-  res.sendFile(path.join(dp.PROOF_DIR, path.basename(p.image_file)), (err) => {
-    if (err && !res.headersSent) res.status(404).json({ error: 'Receipt image not found' });
-  });
+  res.setHeader('Content-Type', f.mime);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(f.data);
 }));
 
 /** POST /api/bookings/proofs/:proofId/decision {decision: verify|reject}: verify records the DP as a payment */

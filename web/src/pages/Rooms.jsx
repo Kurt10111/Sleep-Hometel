@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ImagePlus, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import { api, assetUrl } from '../api';
 import { money } from '../format';
+import { shrinkImage } from '../shrinkImage';
 import { Badge, Empty, ErrorAlert, Field, Loading, Modal, useAsync, useToast } from '../components/ui';
 
 const STATUS_TONE = { available: 'green', maintenance: 'amber', inactive: 'gray' };
@@ -86,7 +87,7 @@ function RoomForm({ room, onClose, onSaved, onImages }) {
       let r;
       if (file) {
         const form = new FormData();
-        form.append('image', file);
+        form.append('image', await shrinkImage(file));
         r = await api(`/rooms/${room.id}/images`, { method: 'POST', form });
       } else {
         r = await api(`/rooms/${room.id}/images`, { method: 'POST', body: { url: imgUrl } });

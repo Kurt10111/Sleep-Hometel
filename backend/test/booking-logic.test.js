@@ -5,7 +5,6 @@ const path = require('path');
 const { rangesOverlap, paymentStatus, TRANSITIONS } = require('../src/services/bookingService');
 const { toSqlDateTime, nightsBetween, startOfWeek } = require('../src/utils/dates');
 const { periodWindow } = require('../src/services/reportService');
-const { splitSql } = require('../src/scripts/migrate');
 
 const A = ['2026-12-01 14:00:00', '2026-12-04 12:00:00'];
 
@@ -56,10 +55,10 @@ test('report windows', () => {
   assert.deepEqual([y.range.start, y.range.end], ['2026-01-01', '2027-01-01']);
 });
 
-test('schema splits into statements including both triggers', () => {
-  const sql = fs.readFileSync(path.join(__dirname, '..', '..', 'database', 'schema.sql'), 'utf8');
-  const stmts = splitSql(sql);
-  assert.equal(stmts.filter((s) => s.startsWith('CREATE TRIGGER')).length, 2);
-  assert.ok(stmts.some((s) => s.startsWith('CREATE TABLE bookings')));
-  assert.ok(stmts.every((s) => !/^DELIMITER/m.test(s)));
+test('schema is plain PostgreSQL with no MySQL-only syntax', () => {
+  const sql = fs.readFileSync(path.join(__dirname, '..', '..', 'database', 'schema.sql'), 'utf8').replace(/--.*$/gm, '');
+  for (const bad of [/^DELIMITER/m, /AUTO_INCREMENT/i, /\bENUM\s*\(/i, /`/, /ENGINE\s*=/i, /ON UPDATE CURRENT_TIMESTAMP/i]) {
+    assert.ok(!bad.test(sql), `schema still has ${bad}`);
+  }
+  assert.match(sql, /CREATE TRIGGER \w+\s+BEFORE INSERT OR UPDATE ON bookings/i);
 });

@@ -2,7 +2,7 @@
   "name": "bookease-api",
   "version": "1.0.0",
   "private": true,
-  "description": "Booking, Expense & Sales Management API (Express + MySQL)",
+  "description": "Booking, Expense & Sales Management API (Express + PostgreSQL / Neon)",
   "main": "src/server.js",
   "scripts": {
     "dev": "node --watch src/server.js",
@@ -13,7 +13,8 @@
     "test": "node --test test/",
     "smoke": "node src/scripts/smoke.js",
     "db:upgrade": "node src/scripts/upgrade.js",
-    "create-superadmin": "node src/scripts/create-superadmin.js"
+    "create-superadmin": "node src/scripts/create-superadmin.js",
+    "db:copy-from-mysql": "node src/scripts/copy-from-mysql.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -25,10 +26,13 @@
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
     "multer": "^1.4.5-lts.1",
-    "mysql2": "^3.11.3",
+    "pg": "^8.23.1",
     "zod": "^3.23.8"
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "mysql2": "^3.27.0"
   }
 }

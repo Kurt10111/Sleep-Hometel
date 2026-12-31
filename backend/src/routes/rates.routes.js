@@ -14,7 +14,7 @@ const d = require('../utils/dates');
 router.use(authenticate);
 const anyRates = requirePermission('rates.request', 'rates.approve');
 
-const COLS = `rr.id, rr.kind, rr.name, DATE_FORMAT(rr.start_date, '%Y-%m-%d') AS start_date, DATE_FORMAT(rr.end_date, '%Y-%m-%d') AS end_date,
+const COLS = `rr.id, rr.kind, rr.name, to_char(rr.start_date, 'YYYY-MM-DD') AS start_date, to_char(rr.end_date, 'YYYY-MM-DD') AS end_date,
   rr.amount, rr.room_ids, rr.min_nights, rr.status, rr.decided_at, rr.created_at,
   ru.full_name AS requested_by_name, du.full_name AS decided_by_name`;
 
@@ -26,7 +26,7 @@ async function currentMinNights(conn = pool) {
 /** Make a min-nights rule the live one: write the setting and switch older approved ones off. */
 async function applyMinNights(conn, rule) {
   await conn.query(
-    "INSERT INTO settings (setting_key, setting_value) VALUES ('min_nights', ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+    "INSERT INTO settings (setting_key, setting_value) VALUES ('min_nights', ?) ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value",
     [String(rule.min_nights)],
   );
   await conn.query("UPDATE rate_rules SET status = 'off' WHERE kind = 'min_nights' AND status = 'approved' AND id <> ?", [rule.id]);
@@ -40,7 +40,7 @@ router.get('/', anyRates, ah(async (_req, res) => {
        LEFT JOIN users du ON du.id = rr.decided_by
       ORDER BY rr.status = 'pending' DESC, rr.created_at DESC, rr.id DESC LIMIT 200`,
   );
-  const [rooms] = await pool.query("SELECT id, code, name, rate_per_night, rate_12h FROM rooms WHERE status <> 'inactive' ORDER BY CAST(SUBSTRING(code, 2) AS UNSIGNED), code");
+  const [rooms] = await pool.query("SELECT id, code, name, rate_per_night, rate_12h FROM rooms WHERE status <> 'inactive' ORDER BY CAST(NULLIF(regexp_replace(code, '[^0-9]', '', 'g'), '') AS INTEGER) NULLS LAST, code");
   res.json({
     rules: rules.map((r) => ({ ...r, room_ids: parseIds(r.room_ids) })),
     rooms,

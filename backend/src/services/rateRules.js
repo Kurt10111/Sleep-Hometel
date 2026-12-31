@@ -25,7 +25,7 @@ function appliesToRoom(rule, roomId) {
 /** Approved holiday rules for `roomId` that touch the stay's dates (as plain {start_date, end_date, amount}). */
 async function surchargesFor(roomId, checkIn, checkOut, conn = pool) {
   const [rows] = await conn.query(
-    `SELECT id, name, DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date, DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date, amount, room_ids
+    `SELECT id, name, to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date, amount, room_ids
        FROM rate_rules
       WHERE kind = 'holiday' AND status = 'approved' AND start_date <= ? AND end_date >= ?`,
     [checkOut.slice(0, 10), checkIn.slice(0, 10)],
@@ -36,7 +36,7 @@ async function surchargesFor(roomId, checkIn, checkOut, conn = pool) {
 /** All approved holiday rules touching a date range, for pricing many rooms at once. */
 async function surchargesBetween(checkIn, checkOut, conn = pool) {
   const [rows] = await conn.query(
-    `SELECT id, name, DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date, DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date, amount, room_ids
+    `SELECT id, name, to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date, amount, room_ids
        FROM rate_rules
       WHERE kind = 'holiday' AND status = 'approved' AND start_date <= ? AND end_date >= ?`,
     [checkOut.slice(0, 10), checkIn.slice(0, 10)],

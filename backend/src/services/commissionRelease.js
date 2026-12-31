@@ -23,7 +23,7 @@ async function releaseCommissions(ids, { method = 'cash', date, userId = null } 
          FROM bookings b LEFT JOIN users ag ON ag.id = b.agent_id
         WHERE b.id IN (?) AND b.agent_fee IS NOT NULL AND b.commission_released_at IS NULL
           AND ${AGENT} IS NOT NULL
-        FOR UPDATE`,
+        FOR UPDATE OF b`,
       [ids],
     );
     const byAgent = new Map();

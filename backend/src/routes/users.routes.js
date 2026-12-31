@@ -58,7 +58,7 @@ router.get('/', requirePermission('users.manage', 'users.view'), ah(async (req, 
   const { q, role, status } = req.query;
   const where = [];
   const params = [];
-  if (q) { where.push('(u.full_name LIKE ? OR u.email LIKE ? OR u.username LIKE ?)'); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  if (q) { where.push('(u.full_name ILIKE ? OR u.email ILIKE ? OR u.username ILIKE ?)'); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
   if (role) { where.push('r.name = ?'); params.push(role); }
   if (status === 'active') where.push('u.is_active = 1');
   if (status === 'inactive') where.push('u.is_active = 0');

@@ -1,5 +1,4 @@
 /** Public (no login) endpoints for the guest booking site. */
-const path = require('path');
 const router = require('express').Router();
 const rateLimit = require('express-rate-limit');
 const { z } = require('zod');
@@ -13,16 +12,16 @@ const { addDays, hoursBetween, isValidDate, now, today } = require('../utils/dat
 const dp = require('../services/downPayment');
 const { imageUpload } = require('../utils/imageUpload');
 const { guestPhone } = require('../utils/phone');
+const files = require('../services/files');
 
-dp.ensureDirs();
-const proofUpload = imageUpload(dp.PROOF_DIR);
+const proofUpload = imageUpload();
 
 const requestLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
 const PUBLIC_SETTINGS = ['business_name', 'currency', 'default_check_in_time', 'default_check_out_time', 'contact_phone', 'contact_email', 'address', 'map_location',
   'tiktok', 'tiktok_url', 'facebook_url', 'extra_pax_fee', 'extra_bedding_fee', 'extension_hour_fee', 'security_deposit', 'pet_fee',
   'long_stay_discount_percent', 'long_stay_min_nights', 'min_nights'];
 const ROOM_COLS = 'id, code, name, room_type, description, amenities, rate_per_night, rate_12h, max_occupancy, max_capacity';
-const ORDER = 'ORDER BY CAST(SUBSTRING(code, 2) AS UNSIGNED), code';
+const ORDER = "ORDER BY CAST(NULLIF(regexp_replace(code, '[^0-9]', '', 'g'), '') AS INTEGER) NULLS LAST, code";
 const MAX_NIGHTS = 30;
 const BOOK_AHEAD_DAYS = 365;
 
@@ -52,7 +51,7 @@ router.get('/rooms/:id', ah(async (req, res) => {
   if (!rooms.length) throw ApiError.notFound('Room not found');
   const from = today();
   const [booked] = await pool.query(
-    `SELECT check_in, check_out, IF(status = 'pending', 'pending', 'booked') AS hold FROM bookings
+    `SELECT check_in, check_out, CASE WHEN status = 'pending' THEN 'pending' ELSE 'booked' END AS hold FROM bookings
       WHERE room_id = ? AND status IN (?) AND check_out > ? AND check_in < ? ORDER BY check_in`,
     [req.params.id, ACTIVE_STATUSES, `${from} 00:00:00`, `${addDays(from, 120)} 00:00:00`],
   );
@@ -100,7 +99,7 @@ router.get('/search', ah(async (req, res) => {
   const win = resolveStay(s);
   const [rooms] = await pool.query(`SELECT ${ROOM_COLS} FROM rooms WHERE status = 'available' ${ORDER}`);
   const [busy] = await pool.query(
-    'SELECT room_id, MIN(status = \'pending\') AS only_pending FROM bookings WHERE status IN (?) AND check_in < ? AND check_out > ? GROUP BY room_id',
+    'SELECT room_id, MIN(CASE WHEN status = \'pending\' THEN 1 ELSE 0 END) AS only_pending FROM bookings WHERE status IN (?) AND check_in < ? AND check_out > ? GROUP BY room_id',
     [ACTIVE_STATUSES, win.check_out, win.check_in],
   );
   // 'pending' = held only by a booking waiting for approval; 'booked' = confirmed or occupied
@@ -151,13 +150,7 @@ const requestSchema = staySchema.extend({
  * A booking is only accepted with a down-payment receipt; staff verify it before the money counts.
  */
 router.post('/bookings', requestLimiter, proofUpload.single('proof'), ah(async (req, res) => {
-  const file = req.file ? req.file.path : null;
-  try {
-    res.status(201).json(await bookWithProof(req.body, req.file));
-  } catch (e) {
-    dp.removeFile(file); // never keep a receipt for a booking that did not go through
-    throw e;
-  }
+  res.status(201).json(await bookWithProof(req.body, req.file));
 }));
 
 async function bookWithProof(body, file) {
@@ -199,13 +192,16 @@ async function bookWithProof(body, file) {
   }
   const percent = await dp.getDpPercent();
   const dpDue = Math.min(dp.dpAmount(booking.total_amount, percent), Number(booking.total_amount));
+  let fileId = null;
   try {
+    fileId = await files.saveFile('proof', file);
     await pool.query(
       'INSERT INTO payment_proofs (booking_id, method_code, amount, reference_no, image_file) VALUES (?,?,?,?,?)',
-      [booking.id, method.code, dpDue, ref, path.basename(file.path)],
+      [booking.id, method.code, dpDue, ref, fileId],
     );
   } catch (e) {
     await pool.query('DELETE FROM bookings WHERE id = ?', [booking.id]); // no hold without its receipt
+    await files.deleteFile(fileId).catch(() => {}); // and no receipt without its booking
     throw e;
   }
   return {
