@@ -49,7 +49,7 @@ router.get('/availability', requirePermission('rooms.view'), ah(async (req, res)
   const from = isValidDate(req.query.from) ? req.query.from : today();
   const days = Math.min(Math.max(Number(req.query.days) || 14, 1), 62);
   const to = addDays(from, days);
-  const [rooms] = await pool.query('SELECT id, code, name, room_type, rate_per_night, rate_12h, max_occupancy, max_capacity, status FROM rooms ORDER BY code');
+  const [rooms] = await pool.query('SELECT id, code, name, room_type, rate_per_night, rate_12h, rate_monthly, max_occupancy, max_capacity, status FROM rooms ORDER BY code');
   const [bookings] = await pool.query(
     `SELECT id, reference, room_id, guest_name, check_in, check_out, status, booked_by_user_id
        FROM bookings
@@ -84,6 +84,7 @@ const roomSchema = z.object({
   amenities: z.array(z.string().trim().min(1).max(60)).max(40).default([]),
   rate_per_night: z.coerce.number().positive(),
   rate_12h: z.coerce.number().positive().optional().nullable(),
+  rate_monthly: z.coerce.number().positive().optional().nullable(),
   max_occupancy: z.coerce.number().int().min(1).max(50),
   max_capacity: z.coerce.number().int().min(1).max(50).optional().nullable(),
   status: z.enum(['available', 'maintenance', 'inactive']).default('available'),
@@ -92,9 +93,9 @@ const roomSchema = z.object({
 router.post('/', requirePermission('rooms.manage'), ah(async (req, res) => {
   const b = parse(roomSchema, req.body);
   const [r] = await pool.query(
-    `INSERT INTO rooms (code, name, room_type, description, amenities, rate_per_night, rate_12h, max_occupancy, max_capacity, status)
-     VALUES (?,?,?,?,?,?,?,?,?,?)`,
-    [b.code, b.name, b.room_type, b.description || null, JSON.stringify(b.amenities), b.rate_per_night, b.rate_12h || null, b.max_occupancy, b.max_capacity || null, b.status],
+    `INSERT INTO rooms (code, name, room_type, description, amenities, rate_per_night, rate_12h, rate_monthly, max_occupancy, max_capacity, status)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    [b.code, b.name, b.room_type, b.description || null, JSON.stringify(b.amenities), b.rate_per_night, b.rate_12h || null, b.rate_monthly || null, b.max_occupancy, b.max_capacity || null, b.status],
   );
   audit(req, 'room.create', 'room', r.insertId, { code: b.code });
   res.status(201).json({ id: r.insertId });

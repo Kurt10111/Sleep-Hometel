@@ -4,13 +4,6 @@ import { CalendarCheck, Eye, EyeOff, Hotel, ShieldCheck, TrendingUp } from 'luci
 import { useAuth } from '../auth';
 import { ErrorAlert, Field } from '../components/ui';
 
-const DEMO = [
-  { role: 'Superadmin', id: 'superadmin' },
-  { role: 'Owner', id: 'owner' },
-  { role: 'Admin', id: 'admin' },
-  { role: 'Agent', id: 'agent' },
-];
-
 export default function Login() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
@@ -83,19 +76,6 @@ export default function Login() {
             Remember me for 30 days
           </label>
           <button className="btn btn-primary btn-lg btn-block" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-
-          {import.meta.env.DEV && (
-            <div>
-              <p className="small muted" style={{ marginBottom: 8 }}>Demo accounts (password <code>Password123!</code>)</p>
-              <div className="demo-accounts">
-                {DEMO.map((d) => (
-                  <button type="button" key={d.id} onClick={() => { setIdentifier(d.id); setPassword('Password123!'); }}>
-                    <b>{d.role}</b>{d.id}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
         </form>
       </section>
     </div>

@@ -1,0 +1,51 @@
+# Production: MySQL + the app on one server (VPS).
+#   cp .env.production.example .env   (then fill in the secrets)
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Put HTTPS in front (Caddy, Nginx or Cloudflare Tunnel). See docs/DEPLOY.md.
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    # lets the app's own user create the double-booking triggers (MySQL 8 has binary logging on)
+    command: --log-bin-trust-function-creators=1
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: ${DB_NAME:-bookease}
+      MYSQL_USER: ${DB_USER:-hometel}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      TZ: Asia/Manila
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_USER: ${DB_USER:-hometel}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME:-bookease}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      HOTEL_TIMEZONE: Asia/Manila
+    ports:
+      - "127.0.0.1:4000:4000"   # only reachable through the HTTPS proxy on this server
+    volumes:
+      - uploads:/app/backend/uploads
+      - receipts:/app/backend/private
+
+volumes:
+  db-data:
+  uploads:
+  receipts:   # guests' down payment receipts (private, staff only)

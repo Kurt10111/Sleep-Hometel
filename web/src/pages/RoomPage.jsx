@@ -53,7 +53,8 @@ export default function RoomPage() {
                 <div className="spacer" />
                 <span className="legend">
                   <span><i style={{ background: 'var(--white)', border: '1px solid var(--border-strong)' }} />Open</span>
-                  <span><i style={{ background: 'var(--red-bg)', border: '1px solid var(--red)' }} />Booked</span>
+                  <span><i style={{ background: 'var(--amber-bg)', border: '1px solid #f0d49a' }} />Pending</span>
+                  <span><i style={{ background: 'var(--gray-bg)', border: '1px solid var(--border)' }} />Booked</span>
                 </span>
               </div>
               <p className="muted small">Shows overnight stays from the usual 2:00 PM check-in. You can pick a different check-in time when you book.</p>
@@ -95,7 +96,12 @@ export default function RoomPage() {
 function AvailabilityCalendar({ booked }) {
   const today = todayStr();
   const [offset, setOffset] = useState(0);
-  const isBooked = (d) => booked.some((b) => b.check_in < `${addDays(d, 1)} 12:00:00` && b.check_out > `${d} 14:00:00`);
+  // 'booked' wins over 'pending' when a night has both
+  const holdOn = (d) => {
+    const hits = booked.filter((b) => b.check_in < `${addDays(d, 1)} 12:00:00` && b.check_out > `${d} 14:00:00`);
+    if (!hits.length) return null;
+    return hits.some((b) => b.hold !== 'pending') ? 'booked' : 'pending';
+  };
   const months = useMemo(() => [0, 1].map((i) => {
     const base = new Date(`${today.slice(0, 7)}-01T00:00:00Z`);
     base.setUTCMonth(base.getUTCMonth() + offset + i);
@@ -122,10 +128,10 @@ function AvailabilityCalendar({ booked }) {
                 {Array.from({ length: daysInMonth }, (_, i) => {
                   const d = `${m.slice(0, 8)}${String(i + 1).padStart(2, '0')}`;
                   const past = d < today;
-                  const taken = !past && isBooked(d);
+                  const hold = past ? null : holdOn(d);
                   return (
-                    <div key={d} className={['cal-day', 'static', past && 'past', taken && 'taken'].filter(Boolean).join(' ')}
-                      aria-label={`${d}${taken ? ', booked' : past ? '' : ', open'}`}>
+                    <div key={d} className={['cal-day', 'static', past && 'past', hold === 'booked' && 'taken', hold === 'pending' && 'pending'].filter(Boolean).join(' ')}
+                      aria-label={`${d}${hold ? `, ${hold}` : past ? '' : ', open'}`}>
                       {i + 1}
                     </div>
                   );

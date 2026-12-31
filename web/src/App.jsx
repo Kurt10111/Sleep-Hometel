@@ -1,6 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import {
-  BedDouble, CalendarCheck, CalendarRange, Inbox, LayoutDashboard, QrCode, Receipt,
+  BedDouble, CalendarCheck, CalendarHeart, CalendarRange, HandCoins, Inbox, LayoutDashboard, Receipt,
   Settings as SettingsIcon, ShieldCheck, TrendingUp, Users as UsersIcon,
 } from 'lucide-react';
 import { RequireAuth } from './auth';
@@ -15,12 +15,13 @@ import Bookings from './pages/Bookings';
 import Availability from './pages/Availability';
 import Rooms from './pages/Rooms';
 import Expenses from './pages/Expenses';
+import Commissions from './pages/Commissions';
+import Rates from './pages/Rates';
 import Reports from './pages/Reports';
 import Inquiries from './pages/Inquiries';
 import Users from './pages/Users';
 import Settings from './pages/Settings';
 import AuditLog from './pages/AuditLog';
-import QrCodes from './pages/QrCodes';
 
 /** Single source of truth for staff navigation and route guards. */
 export const NAV = [
@@ -28,12 +29,13 @@ export const NAV = [
   { path: 'bookings', label: 'Bookings', icon: CalendarCheck, element: <Bookings />, perms: ['bookings.view_all', 'bookings.view_own'] },
   { path: 'availability', label: 'Availability', icon: CalendarRange, element: <Availability />, perms: ['rooms.view'] },
   { path: 'inquiries', label: 'Inquiries', icon: Inbox, element: <Inquiries />, perms: ['inquiries.manage'] },
-  { path: 'qr', label: 'QR Code', icon: QrCode, element: <QrCodes />, perms: ['dashboard.view'] },
-  { path: 'rooms', label: 'Rooms & Rates', icon: BedDouble, element: <Rooms />, perms: ['rooms.manage'] },
   { section: 'Finance' },
-  { path: 'reports', label: 'Sales & Profit', icon: TrendingUp, element: <Reports />, perms: ['reports.view'] },
+  { path: 'reports', label: 'Sales Report', icon: TrendingUp, element: <Reports />, perms: ['reports.view'] },
   { path: 'expenses', label: 'Expenses', icon: Receipt, element: <Expenses />, perms: ['expenses.view'] },
+  { path: 'commissions', label: 'Commissions', icon: HandCoins, element: <Commissions />, perms: ['commissions.manage', 'reports.view'] },
+  { path: 'rates', label: 'Approvals', icon: CalendarHeart, element: <Rates />, perms: ['rates.request', 'rates.approve'], badge: 'rates' },
   { section: 'System' },
+  { path: 'rooms', label: 'Rooms & Rates', icon: BedDouble, element: <Rooms />, perms: ['rooms.manage'] },
   { path: 'users', label: 'Users & Roles', icon: UsersIcon, element: <Users />, perms: ['users.manage', 'users.view'] },
   { path: 'settings', label: 'Settings', icon: SettingsIcon, element: <Settings />, perms: ['settings.manage'] },
   { path: 'audit', label: 'Audit Log', icon: ShieldCheck, element: <AuditLog />, perms: ['audit.view'] },

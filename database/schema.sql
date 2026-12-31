@@ -12,10 +12,15 @@ SET FOREIGN_KEY_CHECKS = 0;
 DROP TRIGGER IF EXISTS trg_bookings_no_overlap_ins;
 DROP TRIGGER IF EXISTS trg_bookings_no_overlap_upd;
 DROP TABLE IF EXISTS audit_logs;
+DROP TABLE IF EXISTS bank_deposits;
 DROP TABLE IF EXISTS settings;
 DROP TABLE IF EXISTS inquiries;
 DROP TABLE IF EXISTS expenses;
 DROP TABLE IF EXISTS expense_categories;
+DROP TABLE IF EXISTS rate_rules;
+DROP TABLE IF EXISTS booking_extensions;
+DROP TABLE IF EXISTS payment_proofs;
+DROP TABLE IF EXISTS payment_methods;
 DROP TABLE IF EXISTS payments;
 DROP TABLE IF EXISTS bookings;
 DROP TABLE IF EXISTS room_images;
@@ -69,6 +74,7 @@ CREATE TABLE rooms (
   amenities      JSON         NULL,                    -- ["Wi-Fi","Aircon",...]
   rate_per_night DECIMAL(12,2) NOT NULL,                -- 22-hour (overnight) stay
   rate_12h       DECIMAL(12,2) NULL,                    -- 12-hour short stay
+  rate_monthly   DECIMAL(12,2) NULL,                    -- 30-night monthly stay (NULL = no monthly stays)
   max_occupancy  TINYINT UNSIGNED NOT NULL DEFAULT 2,   -- "good for" (standard) guests
   max_capacity   TINYINT UNSIGNED NULL,                 -- most guests with extra charges (NULL = max_occupancy)
   status         ENUM('available','maintenance','inactive') NOT NULL DEFAULT 'available',
@@ -134,11 +140,16 @@ CREATE TABLE bookings (
   guests_count       TINYINT UNSIGNED NOT NULL DEFAULT 1,
   check_in           DATETIME     NOT NULL,
   check_out          DATETIME     NOT NULL,
-  stay_type          ENUM('12h','22h') NOT NULL DEFAULT '22h',
+  eta_hours          TINYINT UNSIGNED NOT NULL DEFAULT 0, -- ETA window: guest may arrive up to N hours late (check_out includes it)
+  stay_type          ENUM('12h','22h','monthly') NOT NULL DEFAULT '22h',
   nights             SMALLINT UNSIGNED NOT NULL,          -- 0 for a 12-hour stay
   extra_bedding      TINYINT UNSIGNED NOT NULL DEFAULT 0, -- extra guests given a full bed set
   pets               TINYINT UNSIGNED NOT NULL DEFAULT 0, -- small pets (fee once per stay)
   discount           DECIMAL(12,2) NOT NULL DEFAULT 0,    -- long-stay discount taken off the room charge
+  holiday_charge     DECIMAL(12,2) NOT NULL DEFAULT 0,    -- approved holiday rates added to the room charge
+  discount_amount    DECIMAL(12,2) NULL,                  -- optional peso discount (agent asks, owner approves)
+  discount_reason    VARCHAR(200) NULL,
+  discount_status    ENUM('pending','approved','rejected') NULL, -- only an approved discount is taken off the total
   rate_per_night     DECIMAL(12,2) NOT NULL,
   total_amount       DECIMAL(12,2) NOT NULL,
   amount_paid        DECIMAL(12,2) NOT NULL DEFAULT 0.00,
@@ -146,7 +157,11 @@ CREATE TABLE bookings (
   status             ENUM('pending','confirmed','checked_in','checked_out','cancelled','no_show') NOT NULL DEFAULT 'pending',
   source             ENUM('walk_in','agent','inquiry','phone','online','other') NOT NULL DEFAULT 'walk_in',
   booked_by_user_id  INT UNSIGNED NULL,                  -- who entered it
-  agent_id           INT UNSIGNED NULL,                  -- agent credited for commission
+  agent_id           INT UNSIGNED NULL,                  -- agent user credited (can see their commission)
+  agent_name         VARCHAR(80)  NULL,                  -- typed agent label when there is no agent user (MITCH, GAB...)
+  agent_fee          DECIMAL(12,2) NULL,                 -- commission in pesos, set by the owner (NULL = not set)
+  commission_released_at DATETIME NULL,                  -- owner marked the commission paid
+  commission_expense_id INT UNSIGNED NULL,               -- combined agent_commission expense written on release (FK added below expenses)
   inquiry_id         INT UNSIGNED NULL,
   notes              TEXT NULL,
   cancelled_at       DATETIME NULL,
@@ -169,11 +184,29 @@ ALTER TABLE inquiries
   ADD CONSTRAINT fk_inquiries_booking FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE SET NULL;
 
 -- Payment ledger (down-payments, balances, refunds)
+CREATE TABLE booking_extensions (
+  id             INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  booking_id     INT UNSIGNED NOT NULL,
+  hours          SMALLINT UNSIGNED NOT NULL,            -- extra hours (a night = 24)
+  old_check_out  DATETIME NOT NULL,
+  new_check_out  DATETIME NOT NULL,
+  amount         DECIMAL(12,2) NOT NULL DEFAULT 0,      -- added to the total once approved
+  status         ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+  requested_by   INT UNSIGNED NULL,
+  decided_by     INT UNSIGNED NULL,
+  decided_at     DATETIME NULL,
+  created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ext_booking FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ext_requested FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_ext_decided FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL,
+  INDEX idx_ext_status (status, booking_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE payments (
   id           INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   booking_id   INT UNSIGNED NOT NULL,
   amount       DECIMAL(12,2) NOT NULL,               -- negative = refund
-  method       ENUM('cash','gcash','bank_transfer','card','other') NOT NULL DEFAULT 'cash',
+  method       ENUM('cash','gcash','maya','bank_transfer','card','other') NOT NULL DEFAULT 'cash',
   kind         ENUM('down_payment','balance','full','refund') NOT NULL DEFAULT 'down_payment',
   reference_no VARCHAR(80) NULL,
   paid_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -184,12 +217,45 @@ CREATE TABLE payments (
   INDEX idx_payments_paid_at (paid_at)
 ) ENGINE=InnoDB;
 
+-- Online down payment: methods the superadmin turns on, and the receipts guests upload
+CREATE TABLE payment_methods (
+  id             TINYINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  code           VARCHAR(32)  NOT NULL UNIQUE,     -- gcash | maya | bank_transfer
+  label          VARCHAR(60)  NOT NULL,
+  account_name   VARCHAR(120) NULL,
+  account_number VARCHAR(60)  NULL,
+  bank_name      VARCHAR(80)  NULL,
+  qr_image       VARCHAR(255) NULL,                -- public /uploads/payment/... path
+  is_active      TINYINT(1)   NOT NULL DEFAULT 0,  -- shown to guests only when on
+  sort_order     TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  updated_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE payment_proofs (
+  id            INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  booking_id    INT UNSIGNED NOT NULL,
+  method_code   VARCHAR(32)  NOT NULL,
+  amount        DECIMAL(12,2) NOT NULL,            -- the DP the guest was asked to pay
+  reference_no  VARCHAR(80)  NOT NULL,             -- normalised: uppercase, no spaces
+  image_file    VARCHAR(255) NOT NULL,             -- file name in backend/private/proofs (never public)
+  status        ENUM('pending','verified','rejected') NOT NULL DEFAULT 'pending',
+  payment_id    INT UNSIGNED NULL,
+  decided_by    INT UNSIGNED NULL,
+  decided_at    DATETIME NULL,
+  created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_proofs_booking FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE,
+  CONSTRAINT fk_proofs_payment FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE SET NULL,
+  CONSTRAINT fk_proofs_decided FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL,
+  INDEX idx_proofs_ref (reference_no),
+  INDEX idx_proofs_status (status, booking_id)
+) ENGINE=InnoDB;
+
 -- ---------------------------------------------------------------------
 -- Expenses
 -- ---------------------------------------------------------------------
 CREATE TABLE expense_categories (
   id     TINYINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
-  code   VARCHAR(32)  NOT NULL UNIQUE,   -- salary | maintenance | utilities | other
+  code   VARCHAR(32)  NOT NULL UNIQUE,   -- general | food | utilities | salary | agent_commission
   name   VARCHAR(80)  NOT NULL,
   hint   VARCHAR(200) NULL
 ) ENGINE=InnoDB;
@@ -215,6 +281,44 @@ CREATE TABLE expenses (
   INDEX idx_expenses_date (expense_date),
   INDEX idx_expenses_category_date (category_id, expense_date)
 ) ENGINE=InnoDB;
+
+ALTER TABLE bookings ADD CONSTRAINT fk_bookings_commission_expense
+  FOREIGN KEY (commission_expense_id) REFERENCES expenses(id) ON DELETE SET NULL;
+
+-- Bank deposits recorded by the owner (Cash in Bank)
+CREATE TABLE bank_deposits (
+  id           INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  deposit_date DATE NOT NULL,
+  amount       DECIMAL(12,2) NOT NULL,
+  notes        VARCHAR(255) NULL,
+  recorded_by  INT UNSIGNED NULL,
+  created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_deposits_user FOREIGN KEY (recorded_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT chk_deposits_amount CHECK (amount > 0),
+  INDEX idx_deposits_date (deposit_date)
+) ENGINE=InnoDB;
+
+-- Holiday rates (+ pesos per night between two dates) and minimum-nights changes.
+-- Admin requests them (status 'pending'); they only count once the owner approves.
+CREATE TABLE rate_rules (
+  id           INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  kind         ENUM('holiday','min_nights') NOT NULL,
+  name         VARCHAR(120) NULL,
+  start_date   DATE NULL,
+  end_date     DATE NULL,                              -- inclusive: the last holiday night
+  amount       DECIMAL(12,2) NULL,                     -- holiday: added per night
+  room_ids     JSON NULL,                              -- NULL = every room
+  min_nights   TINYINT UNSIGNED NULL,                  -- min_nights: the new minimum (0 = none)
+  status       ENUM('pending','approved','rejected','off') NOT NULL DEFAULT 'pending',
+  requested_by INT UNSIGNED NULL,
+  decided_by   INT UNSIGNED NULL,
+  decided_at   DATETIME NULL,
+  created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_rate_rules_requested FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_rate_rules_decided FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL,
+  INDEX idx_rate_rules_active (kind, status, start_date, end_date)
+) ENGINE=InnoDB;
+
 
 -- ---------------------------------------------------------------------
 -- System settings & audit trail
@@ -290,18 +394,19 @@ INSERT INTO roles (name, label, permissions) VALUES
  ('superadmin', 'Superadmin', JSON_ARRAY('*')),
  ('owner', 'Owner', JSON_ARRAY(
     'dashboard.view','reports.view','bookings.view_all','bookings.create','bookings.update','bookings.approve','bookings.cancel',
-    'rooms.view','rooms.manage','expenses.view','expenses.manage','inquiries.manage','users.view','payments.record')),
+    'rooms.view','rooms.manage','expenses.view','expenses.manage','inquiries.manage','users.view','users.manage','payments.record','commissions.manage',
+    'rates.request','rates.approve')),
  ('admin', 'Admin', JSON_ARRAY(
-    'dashboard.view','bookings.view_all','bookings.create','bookings.update','bookings.approve','bookings.cancel',
-    'rooms.view','rooms.manage','expenses.view','expenses.manage','inquiries.manage','payments.record','reports.view')),
+    'dashboard.view','bookings.view_all','expenses.view','expenses.manage','reports.view','rates.request')),
  ('agent', 'Agent', JSON_ARRAY(
     'dashboard.view','bookings.view_own','bookings.create','bookings.update_own','bookings.cancel_own','rooms.view'));
 
 INSERT INTO expense_categories (code, name, hint) VALUES
- ('salary',      'Salary / Staff Wages',        'Payroll, wages, staff allowances'),
- ('maintenance', 'Maintenance & Operations',    'Cleaning materials, laundry turnaround, repairs, supplies'),
- ('utilities',   'Bills & Utilities',           'Electricity, water, internet, LPG'),
- ('other',       'Other',                       'Anything that does not fit above');
+ ('general',          'General',           'Laundry, transport, supplies, small repairs'),
+ ('food',             'Food',              'Snacks, meals, drinking water'),
+ ('utilities',        'Bills & Utilities', 'Electricity, water, internet, LPG'),
+ ('salary',           'Salary',            'Staff wages released by the owner'),
+ ('agent_commission', 'Agent Commission',  'Agent commissions released by the owner');
 
 INSERT INTO settings (setting_key, setting_value) VALUES
  ('business_name', 'Sleep Hometel - Naga City'),
@@ -321,4 +426,10 @@ INSERT INTO settings (setting_key, setting_value) VALUES
  ('security_deposit', '200'),
  ('pet_fee', '150'),
  ('long_stay_discount_percent', '10'),
- ('long_stay_min_nights', '3');
+ ('min_nights', '0'),
+ ('long_stay_min_nights', '3'),
+ ('monthly_target_sales', '210000'),
+ ('dp_percent', '50');
+
+INSERT INTO payment_methods (code, label, sort_order) VALUES
+ ('gcash', 'GCash', 1), ('maya', 'Maya', 2), ('bank_transfer', 'Bank transfer', 3);

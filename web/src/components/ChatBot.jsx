@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { MessageCircle, Minus, SendHorizontal, X } from 'lucide-react';
 import { api } from '../api';
 import { money } from '../format';
+import { phoneError } from '../phone';
 import { useAsync } from './ui';
 import SocialLinks from './SocialLinks';
 import { directionsUrl, mapEmbedUrl, mapsUrl, roomLabel, useGuestSettings } from './GuestInfo';
@@ -294,8 +295,10 @@ export default function ChatBot({ embedded = false, roomId = null }) {
       return bot({ text: `Thanks, ${t.split(' ')[0]}! What's your mobile number so we can reply?` });
     }
     if (flow?.step === 'phone') {
-      if (t.replace(/\D/g, '').length < 7) return bot({ text: 'That number looks too short. Please type your mobile number (e.g. 0917 123 4567).' });
-      return submitLead({ ...flow, phone: t });
+      const num = t.replace(/[\s-]/g, '');
+      const err = phoneError(num);
+      if (err) return bot({ text: `${err} Numbers only, e.g. 09171234567 or 639171234567.` });
+      return submitLead({ ...flow, phone: num });
     }
 
     const topic = matchTopic(t);

@@ -1,2 +1,0 @@
-QR Code encoder by Kazuhiko Arase (MIT license), as vendored in qrcode-terminal.
-http://www.opensource.org/licenses/mit-license.php

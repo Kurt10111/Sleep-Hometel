@@ -4,3 +4,9 @@ dist
 .expo
 .claude/
 *.log
+backend/private/
+backend/uploads/payment/
+web/public/tesseract/
+
+# Claude Code personal settings
+.claude/settings.local.json

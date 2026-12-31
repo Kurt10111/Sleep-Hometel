@@ -30,6 +30,19 @@ async function main() {
   const file = path.join(__dirname, '..', '..', '..', 'database', 'schema.sql');
   const sql = fs.readFileSync(file, 'utf8').replace(/\bbookease\b/g, env.db.database);
   const conn = await mysql.createConnection({ host: env.db.host, port: env.db.port, user: env.db.user, password: env.db.password });
+  // Safety lock: this wipes every table. Refuse on a database that already has accounts unless told explicitly.
+  const [[{ n }]] = await conn.query(
+    'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?', [env.db.database, 'users']);
+  if (Number(n) > 0 && process.env.FORCE_WIPE !== '1') {
+    const [[{ c }]] = await conn.query(`SELECT COUNT(*) AS c FROM \`${env.db.database}\`.users`);
+    if (Number(c) > 0) {
+      await conn.end();
+      console.error(`Refusing to wipe "${env.db.database}": it has ${c} account(s) and its bookings would be lost.`);
+      console.error('For an existing database use: npm run db:upgrade (keeps all data).');
+      console.error('To really erase everything, run again with FORCE_WIPE=1.');
+      process.exit(1);
+    }
+  }
   const statements = splitSql(sql);
   for (const stmt of statements) await conn.query(stmt);
   await conn.end();

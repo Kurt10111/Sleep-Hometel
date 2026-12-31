@@ -31,7 +31,7 @@ export default function Rooms() {
                 <div className="row"><h3>{r.code} · {r.name}</h3></div>
                 <div className="row muted small"><span>{r.room_type}</span>·<Users size={13} /> good for {r.max_occupancy}{r.max_capacity > r.max_occupancy ? `, max ${r.max_capacity}` : ''}·<span>{r.images.length} photo{r.images.length === 1 ? '' : 's'}</span></div>
                 <div className="row">
-                  <span className="price">{r.rate_12h ? <>{money(r.rate_12h)} <small>/ 12h</small> · </> : null}{money(r.rate_per_night)} <small>/ 22h</small></span>
+                  <span className="price">{r.rate_12h ? <>{money(r.rate_12h)} <small>/ 12h</small> · </> : null}{money(r.rate_per_night)} <small>/ 22h</small>{r.rate_monthly ? <> · {money(r.rate_monthly)} <small>/ month</small></> : null}</span>
                   <div className="spacer" />
                   <button className="btn btn-secondary btn-sm" onClick={() => setEditing(r)}><Pencil size={14} /> Edit</button>
                 </div>
@@ -53,7 +53,7 @@ function RoomForm({ room, onClose, onSaved, onImages }) {
   const [imgUrl, setImgUrl] = useState('');
   const [f, setF] = useState({
     code: room?.code || '', name: room?.name || '', room_type: room?.room_type || 'Standard',
-    rate_per_night: room?.rate_per_night ?? '', rate_12h: room?.rate_12h ?? '', max_occupancy: room?.max_occupancy ?? 2, max_capacity: room?.max_capacity ?? '',
+    rate_per_night: room?.rate_per_night ?? '', rate_12h: room?.rate_12h ?? '', rate_monthly: room?.rate_monthly ?? '', max_occupancy: room?.max_occupancy ?? 2, max_capacity: room?.max_capacity ?? '',
     status: room?.status || 'available', description: room?.description || '',
     amenities: (room?.amenities || []).join(', '),
   });
@@ -67,6 +67,7 @@ function RoomForm({ room, onClose, onSaved, onImages }) {
       ...f,
       rate_per_night: Number(f.rate_per_night),
       rate_12h: f.rate_12h === '' || f.rate_12h === null ? null : Number(f.rate_12h),
+      rate_monthly: f.rate_monthly === '' || f.rate_monthly === null ? null : Number(f.rate_monthly),
       max_occupancy: Number(f.max_occupancy),
       max_capacity: f.max_capacity === '' || f.max_capacity === null ? null : Number(f.max_capacity),
       amenities: f.amenities.split(',').map((s) => s.trim()).filter(Boolean),
@@ -129,6 +130,7 @@ function RoomForm({ room, onClose, onSaved, onImages }) {
           </Field>
           <Field label="22-hour rate (₱)"><input type="number" min="1" step="0.01" className="input" value={f.rate_per_night} onChange={set('rate_per_night')} required /></Field>
           <Field label="12-hour rate (₱, optional)"><input type="number" min="1" step="0.01" className="input" value={f.rate_12h ?? ''} onChange={set('rate_12h')} /></Field>
+          <Field label="Monthly rate (₱, 30 nights, optional)" className="span-2"><input type="number" min="1" step="0.01" className="input" value={f.rate_monthly ?? ''} onChange={set('rate_monthly')} placeholder="Leave empty if this room has no monthly stays" /></Field>
           <Field label="Good for (standard guests)"><input type="number" min="1" max="50" className="input" value={f.max_occupancy} onChange={set('max_occupancy')} required /></Field>
           <Field label="Max guests with extra charge"><input type="number" min={f.max_occupancy || 1} max="50" className="input" value={f.max_capacity ?? ''} onChange={set('max_capacity')} placeholder="Same as good for" /></Field>
           <Field label="Amenities (comma-separated)" className="span-2"><input className="input" value={f.amenities} onChange={set('amenities')} placeholder="Wi-Fi, Air conditioning, Smart TV" /></Field>
