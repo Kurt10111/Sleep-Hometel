@@ -5,19 +5,24 @@
 --    npm run db:migrate   drops every table first, then applies it (refuses when accounts exist)
 -- =====================================================================
 
--- Hotel clock: NOW() and CURRENT_TIMESTAMP give Manila time on every new connection,
--- including connections through Neon's pooler (where per-session SET does not stick).
+-- Hotel clock. hotel_now() is Manila wall-clock time to the second, whatever time zone the connection
+-- is in (Neon's pooler can hand out connections opened before the setting below existed).
+-- All timestamp defaults and the app's NOW() use it.
+CREATE OR REPLACE FUNCTION hotel_now() RETURNS timestamp(0) LANGUAGE sql STABLE AS
+$$ SELECT date_trunc('second', timezone('Asia/Manila', now()))::timestamp(0) $$;
+
+-- Also make plain NOW()/LOCALTIMESTAMP Manila time on new connections, for manual SQL.
 DO $$ BEGIN
   EXECUTE format('ALTER DATABASE %I SET timezone TO %L', current_database(), 'Asia/Manila');
 EXCEPTION WHEN insufficient_privilege THEN
-  RAISE NOTICE 'Could not set the database time zone; the app sets it per connection instead.';
+  RAISE NOTICE 'Could not set the database time zone; the app uses hotel_now() anyway.';
 END $$;
 SET TIME ZONE 'Asia/Manila';
 
 -- updated_at = now on every UPDATE (MySQL's ON UPDATE CURRENT_TIMESTAMP)
 CREATE OR REPLACE FUNCTION set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  NEW.updated_at := date_trunc('second', LOCALTIMESTAMP);
+  NEW.updated_at := hotel_now();
   RETURN NEW;
 END $$;
 
@@ -29,8 +34,8 @@ CREATE TABLE IF NOT EXISTS roles (
   name         VARCHAR(32)  NOT NULL UNIQUE,         -- superadmin | owner | admin | agent
   label        VARCHAR(64)  NOT NULL,
   permissions  JSONB        NOT NULL,
-  created_at   TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP),
-  updated_at   TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP)
+  created_at   TIMESTAMP(0) NOT NULL DEFAULT hotel_now(),
+  updated_at   TIMESTAMP(0) NOT NULL DEFAULT hotel_now()
 );
 
 CREATE TABLE IF NOT EXISTS users (
@@ -45,8 +50,8 @@ CREATE TABLE IF NOT EXISTS users (
   is_active       SMALLINT     NOT NULL DEFAULT 1,
   last_login_at   TIMESTAMP(0) NULL,
   created_by      INTEGER      NULL REFERENCES users(id) ON DELETE SET NULL,
-  created_at      TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP),
-  updated_at      TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP)
+  created_at      TIMESTAMP(0) NOT NULL DEFAULT hotel_now(),
+  updated_at      TIMESTAMP(0) NOT NULL DEFAULT hotel_now()
 );
 CREATE INDEX IF NOT EXISTS idx_users_role ON users (role_id);
 CREATE INDEX IF NOT EXISTS idx_users_active ON users (is_active);
@@ -67,8 +72,8 @@ CREATE TABLE IF NOT EXISTS rooms (
   max_occupancy  SMALLINT     NOT NULL DEFAULT 2,       -- "good for" (standard) guests
   max_capacity   SMALLINT     NULL,                     -- most guests with extra charges
   status         VARCHAR(20)  NOT NULL DEFAULT 'available' CHECK (status IN ('available','maintenance','inactive')),
-  created_at     TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP),
-  updated_at     TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP)
+  created_at     TIMESTAMP(0) NOT NULL DEFAULT hotel_now(),
+  updated_at     TIMESTAMP(0) NOT NULL DEFAULT hotel_now()
 );
 CREATE INDEX IF NOT EXISTS idx_rooms_status ON rooms (status);
 
@@ -78,7 +83,7 @@ CREATE TABLE IF NOT EXISTS room_images (
   url         VARCHAR(500) NOT NULL,
   caption     VARCHAR(160) NULL,
   sort_order  SMALLINT     NOT NULL DEFAULT 0,
-  created_at  TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP)
+  created_at  TIMESTAMP(0) NOT NULL DEFAULT hotel_now()
 );
 CREATE INDEX IF NOT EXISTS idx_room_images_room ON room_images (room_id, sort_order);
 
@@ -100,8 +105,8 @@ CREATE TABLE IF NOT EXISTS inquiries (
   status        VARCHAR(20)  NOT NULL DEFAULT 'new' CHECK (status IN ('new','contacted','converted','declined')),
   booking_id    INTEGER      NULL,
   handled_by    INTEGER      NULL REFERENCES users(id) ON DELETE SET NULL,
-  created_at    TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP),
-  updated_at    TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP),
+  created_at    TIMESTAMP(0) NOT NULL DEFAULT hotel_now(),
+  updated_at    TIMESTAMP(0) NOT NULL DEFAULT hotel_now(),
   CONSTRAINT chk_inquiries_dates CHECK (check_out > check_in)
 );
 CREATE INDEX IF NOT EXISTS idx_inquiries_status ON inquiries (status, created_at);
@@ -147,8 +152,8 @@ CREATE TABLE IF NOT EXISTS bookings (
   inquiry_id         INTEGER      NULL REFERENCES inquiries(id) ON DELETE SET NULL,
   notes              TEXT         NULL,
   cancelled_at       TIMESTAMP(0) NULL,
-  created_at         TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP),
-  updated_at         TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP),
+  created_at         TIMESTAMP(0) NOT NULL DEFAULT hotel_now(),
+  updated_at         TIMESTAMP(0) NOT NULL DEFAULT hotel_now(),
   CONSTRAINT chk_bookings_dates CHECK (check_out > check_in),
   CONSTRAINT chk_bookings_paid  CHECK (amount_paid >= 0)
 );
@@ -173,7 +178,7 @@ CREATE TABLE IF NOT EXISTS booking_extensions (
   requested_by   INTEGER      NULL REFERENCES users(id) ON DELETE SET NULL,
   decided_by     INTEGER      NULL REFERENCES users(id) ON DELETE SET NULL,
   decided_at     TIMESTAMP(0) NULL,
-  created_at     TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP)
+  created_at     TIMESTAMP(0) NOT NULL DEFAULT hotel_now()
 );
 CREATE INDEX IF NOT EXISTS idx_ext_status ON booking_extensions (status, booking_id);
 
@@ -185,7 +190,7 @@ CREATE TABLE IF NOT EXISTS payments (
   method       VARCHAR(16)  NOT NULL DEFAULT 'cash' CHECK (method IN ('cash','gcash','maya','bank_transfer','card','other')),
   kind         VARCHAR(16)  NOT NULL DEFAULT 'down_payment' CHECK (kind IN ('down_payment','balance','full','refund')),
   reference_no VARCHAR(80)  NULL,
-  paid_at      TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP),
+  paid_at      TIMESTAMP(0) NOT NULL DEFAULT hotel_now(),
   received_by  INTEGER      NULL REFERENCES users(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS idx_payments_booking ON payments (booking_id);
@@ -202,7 +207,7 @@ CREATE TABLE IF NOT EXISTS payment_methods (
   qr_image       VARCHAR(255) NULL,                     -- public /uploads/... URL
   is_active      SMALLINT     NOT NULL DEFAULT 0,       -- shown to guests only when on
   sort_order     SMALLINT     NOT NULL DEFAULT 0,
-  updated_at     TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP)
+  updated_at     TIMESTAMP(0) NOT NULL DEFAULT hotel_now()
 );
 
 CREATE TABLE IF NOT EXISTS payment_proofs (
@@ -216,7 +221,7 @@ CREATE TABLE IF NOT EXISTS payment_proofs (
   payment_id    INTEGER      NULL REFERENCES payments(id) ON DELETE SET NULL,
   decided_by    INTEGER      NULL REFERENCES users(id) ON DELETE SET NULL,
   decided_at    TIMESTAMP(0) NULL,
-  created_at    TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP)
+  created_at    TIMESTAMP(0) NOT NULL DEFAULT hotel_now()
 );
 CREATE INDEX IF NOT EXISTS idx_proofs_ref ON payment_proofs (reference_no);
 CREATE INDEX IF NOT EXISTS idx_proofs_status ON payment_proofs (status, booking_id);
@@ -229,7 +234,7 @@ CREATE TABLE IF NOT EXISTS stored_files (
   mime        VARCHAR(60)  NOT NULL,
   size        INTEGER      NOT NULL,
   data        BYTEA        NOT NULL,
-  created_at  TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP)
+  created_at  TIMESTAMP(0) NOT NULL DEFAULT hotel_now()
 );
 
 -- ---------------------------------------------------------------------
@@ -254,8 +259,8 @@ CREATE TABLE IF NOT EXISTS expenses (
   notes           TEXT NULL,
   room_id         INTEGER      NULL REFERENCES rooms(id) ON DELETE SET NULL,
   recorded_by     INTEGER      NULL REFERENCES users(id) ON DELETE SET NULL,
-  created_at      TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP),
-  updated_at      TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP),
+  created_at      TIMESTAMP(0) NOT NULL DEFAULT hotel_now(),
+  updated_at      TIMESTAMP(0) NOT NULL DEFAULT hotel_now(),
   CONSTRAINT chk_expenses_amount CHECK (amount > 0)
 );
 CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses (expense_date);
@@ -273,7 +278,7 @@ CREATE TABLE IF NOT EXISTS bank_deposits (
   amount       NUMERIC(12,2) NOT NULL,
   notes        VARCHAR(255) NULL,
   recorded_by  INTEGER      NULL REFERENCES users(id) ON DELETE SET NULL,
-  created_at   TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP),
+  created_at   TIMESTAMP(0) NOT NULL DEFAULT hotel_now(),
   CONSTRAINT chk_deposits_amount CHECK (amount > 0)
 );
 CREATE INDEX IF NOT EXISTS idx_deposits_date ON bank_deposits (deposit_date);
@@ -292,7 +297,7 @@ CREATE TABLE IF NOT EXISTS rate_rules (
   requested_by INTEGER      NULL REFERENCES users(id) ON DELETE SET NULL,
   decided_by   INTEGER      NULL REFERENCES users(id) ON DELETE SET NULL,
   decided_at   TIMESTAMP(0) NULL,
-  created_at   TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP)
+  created_at   TIMESTAMP(0) NOT NULL DEFAULT hotel_now()
 );
 CREATE INDEX IF NOT EXISTS idx_rate_rules_active ON rate_rules (kind, status, start_date, end_date);
 
@@ -303,7 +308,7 @@ CREATE TABLE IF NOT EXISTS settings (
   setting_key   VARCHAR(64) PRIMARY KEY,
   setting_value TEXT NOT NULL,
   updated_by    INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
-  updated_at    TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP)
+  updated_at    TIMESTAMP(0) NOT NULL DEFAULT hotel_now()
 );
 
 CREATE TABLE IF NOT EXISTS audit_logs (
@@ -314,7 +319,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   entity_id   VARCHAR(40)  NULL,
   details     JSONB NULL,
   ip_address  VARCHAR(64)  NULL,
-  created_at  TIMESTAMP(0) NOT NULL DEFAULT date_trunc('second', LOCALTIMESTAMP)
+  created_at  TIMESTAMP(0) NOT NULL DEFAULT hotel_now()
 );
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_logs (entity, entity_id);
@@ -399,3 +404,14 @@ ON CONFLICT (setting_key) DO NOTHING;
 INSERT INTO payment_methods (code, label, sort_order) VALUES
  ('gcash', 'GCash', 1), ('maya', 'Maya', 2), ('bank_transfer', 'Bank transfer', 3)
 ON CONFLICT (code) DO NOTHING;
+
+-- Older databases: switch timestamp defaults that still use the connection's clock to hotel_now()
+DO $$
+DECLARE c record;
+BEGIN
+  FOR c IN SELECT table_name, column_name FROM information_schema.columns
+            WHERE table_schema = current_schema() AND column_default ILIKE '%localtimestamp%'
+  LOOP
+    EXECUTE format('ALTER TABLE %I ALTER COLUMN %I SET DEFAULT hotel_now()', c.table_name, c.column_name);
+  END LOOP;
+END $$;
